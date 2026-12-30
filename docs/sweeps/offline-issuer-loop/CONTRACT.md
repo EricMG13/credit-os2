@@ -45,6 +45,22 @@ requires an owner ruling (`docs/rulings/`) before landing.**
 `score` exits `1` on: (1) incomplete run or completion drop; (2) `S2_missing_upstreams` > baseline
 (or `> 0`); (3) `CP-2G` `S6_mismatch_count > 0` or `S6_testable and not S6_complete`;
 (4) `delivery_unplaced > 0` or `read_errors_count > 0`;
-(5) `second_reading.parser_empty_unrecovered_with_ocr_figures > 0`.
+(5) `second_reading.parser_empty_unrecovered_with_ocr_figures > 0`;
+(6) `golden_facts.failed > 0` or a configured `golden_facts_path` missing on disk.
 Stop when hard regressions equal `0`, target clusters/`too_loose` gaps are resolved or disposed,
 and CI gates pass (`quality_gate.py`, `pytest`, `bandit` baseline clean).
+
+## 6. Extensions (`golden_facts.json`, Analytical vs Formatting Split, `preflight`)
+- **Independent Ground Truth (`golden_facts_path`):** Each manifest issuer may point to a
+  `golden-facts/1` JSON file checking `forecast_base`, `calculation_value` (with optional `period`),
+  `handoff_regex` (on accepted `completed-*.json["modules"][module]`), and `report_call`.
+- **Analytical vs Formatting Split:** `scorecard.json` and `scorecard.md` surface
+  `analytical_defects` (`fidelity_figure`, `forecast_inputs`, `sources_provenance`, plus `S2`,
+  `S6`, and `golden_facts.failed`) separately from `formatting_friction` (`lead_format_or_figure`,
+  `coverage_unit_label`, `markdown_table`, `basis_line`) and `other_issues`, so formatting volume
+  never obscures numeric or provenance defects.
+- **Pre-Flight Canary (`preflight` / `run --preflight`):** Verifies `pdf_backend`, `ocr_tools`
+  (`pdftoppm`, `tesseract`, `eng.traineddata`), `codex --version`, `codex login status` (with all
+  `PROVIDER_KEYS` stripped), and a bounded 1-turn `codex exec --json` canary checked by
+  `tools/host_codex_driver.py --check-events` (unless `--skip-codex-exec`), exiting `1` on any
+  failure.
