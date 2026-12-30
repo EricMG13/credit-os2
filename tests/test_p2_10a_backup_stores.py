@@ -513,8 +513,12 @@ def test_authority_recovery_survives_indeterminate_compensation(
         assert recovery.read_bytes() == old
 
 
-def test_restore_preserves_new_authority_when_publication_sync_fails(
-    bound_restore: tuple[Path, dict[str, Path], Path], monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("sync_fails", [False, True], ids=["successful-sync", "failed-sync"])
+def test_restore_preserves_new_authority_during_publication_sync(
+    bound_restore: tuple[Path, dict[str, Path], Path],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    sync_fails: bool,
 ) -> None:
     destination, targets, authority = bound_restore
     old = authority.read_bytes()
@@ -527,18 +531,20 @@ def test_restore_preserves_new_authority_when_publication_sync_fails(
     recovery = authority.with_suffix(".json.restore-recovery")
     sync = backup_stores._sync_directory
 
-    def update_then_fail_sync(folder: Path) -> None:
+    def sync_with_authority_update(folder: Path) -> None:
         if (
             folder == authority.parent
             and json.loads(authority.read_bytes())["restore_generation"] == 3
         ):
             authority.write_bytes(latest_bytes)
-            raise OSError("injected directory sync failure after authority update")
+            if sync_fails:
+                raise OSError("injected directory sync failure after authority update")
         sync(folder)
 
-    monkeypatch.setattr(backup_stores, "_sync_directory", update_then_fail_sync)
+    monkeypatch.setattr(backup_stores, "_sync_directory", sync_with_authority_update)
     with pytest.raises(AuthorityUnavailableError):
         restore(destination, targets, authority_path=authority)
+    assert "Authority changed after publication" in caplog.text
     assert authority.read_bytes() == latest_bytes
     assert recovery.read_bytes() == old
     assert not any(path.exists() for path in targets.values())

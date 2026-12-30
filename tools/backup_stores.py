@@ -505,6 +505,7 @@ def _sync_authority_publish(
             raise AuthorityUnavailableError(_AUTHORITY_UNAVAILABLE) from error
         _release_recovery(recovery)
         raise
+    _require_published_authority(path, identity, published_bytes)
     _release_recovery(recovery)
 
 

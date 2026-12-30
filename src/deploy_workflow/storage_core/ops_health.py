@@ -393,12 +393,13 @@ def _search_findings(
 ) -> Iterator[HealthFinding]:
     library_runs = _library_public_runs(library) if library is not None else None
     expected_passages = options.get("expected_public_passages")
+    expected_runs = options.get("expected_public_runs")
     has_public_authority = any(
-        value is not None
-        for value in (options.get("expected_public_runs"), expected_passages, library_runs)
+        value is not None for value in (expected_runs, expected_passages, library_runs)
     )
-    missing_passage_authority = (
-        expected_passages is None and library_runs is not None and len(library_runs) > 1
+    missing_passage_authority = expected_passages is None and (
+        (library_runs is not None and len(library_runs) > 1)
+        or (expected_runs is not None and len(expected_runs) > 1)
     )
     signal = options.get("expected_signal_items")
     probes: tuple[tuple[str, bool, Callable[[], bool]], ...] = (

@@ -964,6 +964,36 @@ def test_archive_and_verify_check_run_level_completion_execution(
     _assert_archive_and_verify_refuse(source, bundle, runs, reason)
 
 
+@pytest.mark.parametrize(
+    ("snapshot", "reason"),
+    [
+        (True, "Invalid snapshot run scope"),
+        (False, "Completed module execution differs from the workflow"),
+    ],
+    ids=["snapshot", "report"],
+)
+def test_archive_and_verify_use_completion_execution_without_workflow_mode(
+    tmp_path: Path, snapshot: bool, reason: str
+) -> None:
+    source, bundle = tmp_path / "source", tmp_path / "archive"
+    if snapshot:
+        digest, _, _ = _snapshot_run(source, legacy=False)
+        workflow = json.dumps({"run": _SNAPSHOT_RUN}).encode()
+        (source / RUN / "workflow.json").write_bytes(workflow)
+        _rewrite_run_records(source / RUN, digest, completion={"workflow_sha256": sha(workflow)})
+    else:
+        digest, _, _ = _completed_run(source)
+        _rewrite_run_records(
+            source / RUN, digest, completion={"module_execution": {"CP-1": "synthetic"}}
+        )
+    runs = {"r1": digest}
+    manifest = archive.archive_sealed_files(root=source, destination=bundle, runs=runs)
+    for root in (source, bundle):
+        _rewrite_run_records(root / RUN, digest, completion={"execution": "live-provider"})
+    _relist_archive_files(bundle, manifest)
+    _assert_archive_and_verify_refuse(source, bundle, runs, reason)
+
+
 @pytest.mark.parametrize("mode", ["host-session", "synthetic", "retained-response-replay"])
 def test_archive_accepts_known_completed_execution_modes(tmp_path: Path, mode: str) -> None:
     source, bundle, restored = (tmp_path / name for name in ("source", "archive", "restored"))
@@ -1180,6 +1210,21 @@ def test_restored_history_reopens_pinned_prior_and_rv_snapshots(tmp_path: Path) 
     assert (folder / _RV_SNAPSHOT).read_bytes() == files[_RV_SNAPSHOT]
 
 
+def test_archive_and_verify_refuse_rv_snapshot_with_inconsistent_pin_date(tmp_path: Path) -> None:
+    source, bundle = tmp_path / "source", tmp_path / "archive"
+    digest, _ = _history_run(source)
+    runs = {"r1": digest}
+    manifest = archive.archive_sealed_files(root=source, destination=bundle, runs=runs)
+    for root in (source, bundle):
+        folder = root / RUN
+        pins = json.loads((folder / "workflow.json").read_bytes())["rv_snapshot_pins"]
+        pins[0]["selected_snapshot_date"] = "2026-12-28"
+        _rewrite_run_records(folder, digest, workflow={"rv_snapshot_pins": pins})
+    _relist_archive_files(bundle, manifest)
+    reason = "manifest metadata mismatches artifact"
+    _assert_archive_and_verify_refuse(source, bundle, runs, reason)
+
+
 @pytest.mark.parametrize("relative", [_PRIOR_HANDOFF, _RV_SNAPSHOT], ids=["prior-handoff", "rv"])
 @pytest.mark.parametrize("changed", [False, True], ids=["missing", "changed"])
 def test_archive_and_verify_refuse_missing_or_changed_history_evidence(
@@ -1303,7 +1348,9 @@ def test_archive_and_verify_refuse_bad_content_addressed_input(
     _assert_archive_and_verify_refuse(source, bundle, {"r1": digest}, reason)
 
 
-@pytest.mark.parametrize("fault", ["matching", "missing", "different", "unsealed", "missing-input"])
+@pytest.mark.parametrize(
+    "fault", ["matching", "missing", "different", "unsealed", "missing-input", "digest-only"]
+)
 def test_archive_reconciles_comparison_pack_with_seal(tmp_path: Path, fault: str) -> None:
     source, bundle = tmp_path / "source", tmp_path / "archive"
     digest, _, _ = _completed_run(source)
@@ -1334,6 +1381,12 @@ def test_archive_reconciles_comparison_pack_with_seal(tmp_path: Path, fault: str
         folder = root / RUN
         if fault == "unsealed":
             changed, _ = _rewrite_run_records(folder, digest, seal={"changes": None})
+        elif fault == "digest-only":
+            changed, _ = _rewrite_run_records(
+                folder, digest, seal={"changes": {"sha256": sha(raw)}}
+            )
+            (folder / relative).unlink()
+            reason = "Invalid archive relative path"
         elif fault == "missing-input":
             (folder / relative).unlink()
             reason = "required regular archive file is missing"
@@ -1478,10 +1531,11 @@ def test_archive_and_verify_refuse_workflow_completion_execution_disagreement(
     [
         ({"phase_selection": {"CP-1": ["2"]}}, "request names a different analysis scope"),
         ({"case_kind": "private"}, "request names a different case kind"),
+        (None, "request does not declare a case kind"),
     ],
 )
 def test_archive_and_verify_refuse_answered_request_with_different_scope(
-    tmp_path: Path, run_change: dict[str, Any], reason: str
+    tmp_path: Path, run_change: dict[str, Any] | None, reason: str
 ) -> None:
     source, bundle = tmp_path / "source", tmp_path / "archive"
     run = _RUN | {
@@ -1494,7 +1548,10 @@ def test_archive_and_verify_refuse_answered_request_with_different_scope(
         source, answered=True, identities=dict.fromkeys(("workflow", "seal", "view"), run)
     )
     manifest = archive.archive_sealed_files(root=source, destination=bundle, runs={"r1": digest})
-    changes = {"run": run | run_change}
+    request_run = run | (run_change or {})
+    if run_change is None:
+        del request_run["case_kind"]
+    changes = {"run": request_run}
     changed = _refingerprint_request(source / RUN, digest, original, changes)
     assert _refingerprint_request(bundle / RUN, digest, original, changes) == changed
     manifest["runs"][0]["delivery_digest"] = changed
@@ -1503,9 +1560,12 @@ def test_archive_and_verify_refuse_answered_request_with_different_scope(
 
 
 @pytest.mark.parametrize("record", ["seal", "view"])
-@pytest.mark.parametrize("workflow_declares", [True, False])
+@pytest.mark.parametrize(
+    ("workflow_declares", "case_kind"),
+    [(True, "private"), (False, "private"), (True, None)],
+)
 def test_archive_and_verify_refuse_different_publication_case_kind(
-    tmp_path: Path, record: str, workflow_declares: bool
+    tmp_path: Path, record: str, workflow_declares: bool, case_kind: str | None
 ) -> None:
     source, bundle = tmp_path / "source", tmp_path / "archive"
     run = _RUN | {"case_kind": "public"}
@@ -1514,7 +1574,7 @@ def test_archive_and_verify_refuse_different_publication_case_kind(
         identities["workflow"] = _RUN
     digest, _, _ = _completed_run(source, identities=identities)
     manifest = archive.archive_sealed_files(root=source, destination=bundle, runs={"r1": digest})
-    differing = run | {"case_kind": "private"}
+    differing = _RUN if case_kind is None else run | {"case_kind": case_kind}
     for root in (source, bundle):
         if record == "seal":
             changed, _ = _rewrite_run_records(root / RUN, digest, seal={"run": differing})
@@ -1526,20 +1586,24 @@ def test_archive_and_verify_refuse_different_publication_case_kind(
             )
     manifest["runs"][0]["delivery_digest"] = changed
     _relist_archive_files(bundle, manifest)
-    _assert_archive_and_verify_refuse(source, bundle, {"r1": changed}, "different case kind")
+    reason = "does not declare a case kind" if case_kind is None else "different case kind"
+    _assert_archive_and_verify_refuse(source, bundle, {"r1": changed}, reason)
 
 
 @pytest.mark.parametrize("mode", ["synthetic", "retained-response-replay"])
 @pytest.mark.parametrize(
-    ("change", "reason"),
+    ("request_run", "reason"),
     [
         ({"issuer_id": "other"}, "request names a different run"),
         ({"phase_selection": {"CP-1": ["2"]}}, "request names a different analysis scope"),
         ({"case_kind": "private"}, "request names a different case kind"),
+        (None, "request does not name its run"),
+        ("bad", "request does not name its run"),
+        ([], "request does not name its run"),
     ],
 )
 def test_archive_and_verify_check_synthetic_and_replay_request_scope(
-    tmp_path: Path, mode: str, change: dict[str, Any], reason: str
+    tmp_path: Path, mode: str, request_run: object, reason: str
 ) -> None:
     source, bundle = tmp_path / "source", tmp_path / "archive"
     run = _RUN | {"case_kind": "public"}
@@ -1554,8 +1618,10 @@ def test_archive_and_verify_check_synthetic_and_replay_request_scope(
     populate(source, {request: json.dumps({"run": run}).encode()})
     runs = {"r1": digest}
     manifest = archive.archive_sealed_files(root=source, destination=bundle, runs=runs)
+    if isinstance(request_run, dict):
+        request_run = run | request_run
     for root in (source, bundle):
-        (root / request).write_text(json.dumps({"run": run | change}), encoding="utf-8")
+        (root / request).write_text(json.dumps({"run": request_run}), encoding="utf-8")
     _relist_archive_files(bundle, manifest)
     _assert_archive_and_verify_refuse(source, bundle, runs, reason)
 

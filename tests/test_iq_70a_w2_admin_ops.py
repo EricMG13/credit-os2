@@ -5,6 +5,7 @@ import json
 import os
 import shutil
 import sqlite3
+import tempfile
 from collections.abc import Iterator, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, closing
@@ -145,6 +146,58 @@ def test_w2_e03_overview_distinguishes_refused_iq_from_unconfigured_signal(
     assert body["k12Health"]["ftsLag"] == [SIGNAL_LAG]
     finding = {"store": "iq.db", "reason": "Store refused at startup (not_this_build)."}
     assert body["k12Health"]["schemaMismatches"] == ([finding] if iq_refused else [])
+
+
+def test_w2_e03_overview_keeps_snapshots_private(
+    app: AdminApp, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    shared_dir = app.files["shared_catalog.db"].parent
+    monkeypatch.setattr(tempfile, "tempdir", str(shared_dir))
+    scratch = Mock(wraps=tempfile.TemporaryDirectory)
+    monkeypatch.setattr(routes_admin_ops, "TemporaryDirectory", scratch)
+
+    body = app.get(OVERVIEW)
+
+    assert body["k12Health"]["schemaMismatches"] == []
+    scratch.assert_called_once_with(
+        prefix="credit-os-k12-", dir=app.files["host_private.db"].parent.resolve()
+    )
+    assert list(shared_dir.glob("credit-os-k12-*")) == []
+
+
+@pytest.mark.parametrize("inside_shared", [False, True], ids=["missing", "shared"])
+def test_w2_e03_without_private_snapshot_root_closes_stores(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, inside_shared: bool
+) -> None:
+    shared_dir = tmp_path / "shared"
+    private_dir = shared_dir / "nested" if inside_shared else tmp_path / "missing"
+    shared_dir.mkdir()
+    if inside_shared:
+        private_dir.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(shared_dir))
+    scratch = Mock(side_effect=AssertionError("Overview must not create a scratch directory"))
+    monkeypatch.setattr(routes_admin_ops, "TemporaryDirectory", scratch)
+    stores = {
+        "host_private.db": (shared_dir if inside_shared else private_dir) / "host_private.db",
+        "accounts.db": private_dir / "accounts.db",
+        "shared_catalog.db": shared_dir / "shared_catalog.db",
+    }
+
+    report = routes_admin_ops.evaluate_live_k12_health(
+        stores, refused_stores={"iq.db": "not_this_build"}
+    )
+
+    scratch.assert_not_called()
+    assert list(shared_dir.glob("credit-os-k12-*")) == []
+    assert report.status == "unhealthy"
+    assert report.reads_closed_stores == frozenset({*stores, "iq.db"})
+    assert {(finding.store, finding.code) for finding in report.findings} == {
+        ("accounts.db", "snapshot_inconsistent"),
+        ("host_private.db", "snapshot_inconsistent"),
+        ("host_private.db", "authority_unreconciled"),
+        ("shared_catalog.db", "snapshot_inconsistent"),
+        ("iq.db", "schema_mismatch"),
+    }
 
 
 def test_pending_marker_check_failure_projects_null_count_and_reason() -> None:

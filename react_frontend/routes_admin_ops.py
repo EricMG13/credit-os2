@@ -27,7 +27,11 @@ from deploy_workflow.storage_core import _check_database_paths, _checked_local_f
 from deploy_workflow.storage_core import _check_entry as _check_manifest_entry
 from deploy_workflow.storage_core import external_authority as auth
 from deploy_workflow.storage_core.analytics_proj import InvalidMetricTimestamp, summarize_operations
-from deploy_workflow.storage_core.host_private import HOST_PRIVATE_FILE, open_host_private
+from deploy_workflow.storage_core.host_private import (
+    HOST_PRIVATE_FILE,
+    _is_inside,
+    open_host_private,
+)
 from deploy_workflow.storage_core.identity import (
     VerifiedInstrument,
     batch_approve_exact_figi,
@@ -211,16 +215,40 @@ def _published_editions(host: Path, folder: Path) -> dict[str, tuple[str, int]] 
     return expected
 
 
+def _private_snapshot_root(store_paths: _Zones) -> Path | None:
+    host = store_paths.get(HOST_PRIVATE_FILE)
+    accounts = store_paths.get("accounts.db")
+    shared = store_paths.get("shared_catalog.db")
+    for candidate in (host, accounts):
+        if candidate is None:
+            continue
+        try:
+            parent = candidate.parent
+            if not parent.is_dir():
+                continue
+            folder = _checked_local_folder(parent)
+            if shared is None or not _is_inside(folder, shared.parent.resolve()):
+                return folder
+        except (OSError, StoreError):
+            continue
+    return None
+
+
 def evaluate_live_k12_health(
     store_paths: _Zones,
     *,
     authority: auth.Authority | None = None,
     refused_stores: Mapping[str, str] | None = None,
 ) -> ops_health.HealthReport:
+    paths = _store_paths(store_paths)
+    refused = refused_stores or {}
+    scratch_root = _private_snapshot_root(store_paths)
+    if scratch_root is None:
+        return _live_health_report(None, {}, list(paths), False, refused)
     failed_snapshots: list[str] = []
-    with TemporaryDirectory(prefix="credit-os-k12-") as folder:
+    with TemporaryDirectory(prefix="credit-os-k12-", dir=scratch_root) as folder:
         snap_paths: dict[str, Path] = {}
-        for name, path in _store_paths(store_paths).items():
+        for name, path in paths.items():
             try:
                 snap_paths[name] = _snapshot_live_store(name, path, Path(folder))
             except (OSError, sqlite3.Error, StoreError, ValueError) as error:
@@ -240,20 +268,22 @@ def evaluate_live_k12_health(
             library_is_public_authority=True,
             allow_live_iq_wal=True,
         )
-    return _live_health_report(
-        report, snap_paths, failed_snapshots, expected is None, refused_stores or {}
-    )
+    return _live_health_report(report, snap_paths, failed_snapshots, expected is None, refused)
 
 
 def _live_health_report(
-    report: ops_health.HealthReport,
+    report: ops_health.HealthReport | None,
     snapshots: Mapping[str, Path],
     failed_snapshots: list[str],
     editions_unavailable: bool,
     refused_stores: Mapping[str, str],
 ) -> ops_health.HealthReport:
-    detail = "Live WAL snapshot failed; isolated copy required."
-    findings = [f for f in report.findings if f.code != "store_missing" or f.store in snapshots]
+    if report is None:
+        detail = "Private snapshot directory unavailable."
+        findings: list[ops_health.HealthFinding] = []
+    else:
+        detail = "Live WAL snapshot failed; isolated copy required."
+        findings = [f for f in report.findings if f.code != "store_missing" or f.store in snapshots]
     findings.extend(
         ops_health._closed(name, "snapshot_inconsistent", detail) for name in failed_snapshots
     )
@@ -275,8 +305,9 @@ def _live_health_report(
                 revision_id="Unavailable",
             )
         )
+    default_status: Literal["healthy", "unhealthy"] = "unhealthy" if report is None else "healthy"
     return ops_health.HealthReport(
-        status=max((f.severity for f in findings), default="healthy"),
+        status=max((f.severity for f in findings), default=default_status),
         reads_closed_stores=frozenset(f.store for f in findings if f.reads_closed),
         findings=tuple(findings),
     )

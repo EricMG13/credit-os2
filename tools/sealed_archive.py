@@ -48,7 +48,7 @@ from deploy_workflow.owners.cpos_history import (
     verify_legacy_attempt,
 )
 from deploy_workflow.run_scopes import PUBLIC_S1A_MODULES
-from deploy_workflow.rv_history_pin import RvSnapshotPin
+from deploy_workflow.rv_history_pin import RvSnapshotPin, verify_pinned_rv_snapshots
 
 MANIFEST_NAME = "sealed-archive-manifest.json"
 SCHEMA_VERSION = 1
@@ -276,6 +276,10 @@ def _same_run_scope(
         record.get("phase_selection", {}) == run.get("phase_selection", {}),
         f"{label} names a different analysis scope.",
     )
+    _require(
+        "case_kind" not in run or "case_kind" in record,
+        f"{label} does not declare a case kind.",
+    )
     return _same_case_kind(record, case_kind, label)
 
 
@@ -322,9 +326,9 @@ def _verify_completed_execution(
     workflow: _Record,
     identity: Mapping[str, str],
     case_kind: str | None,
-) -> None:
+) -> str | None:
     execution = _object(completion.get("module_execution"))
-    stated = (
+    effective = (
         _recorded_execution(workflow, "Invalid workflow execution mode.")
         if "execution" in workflow
         else None
@@ -332,25 +336,27 @@ def _verify_completed_execution(
     if "execution" in completion:
         completed = _recorded_execution(completion, "Invalid completion execution mode.")
         _require(
-            stated is None or completed == stated,
+            effective is None or completed == effective,
             "Completion execution differs from the workflow.",
         )
+        effective = completed
     run = _object(workflow.get("run"))
     for module, response in _object(completion.get("modules")).items():
         mode = execution.get(module)
         if not isinstance(mode, str) or mode not in EXECUTION_WORDS:
             raise SealedArchiveError("Invalid completed module execution mode.")
         _require(
-            stated is None or mode in (stated, "retained-response-replay"),
+            effective is None or mode in (effective, "retained-response-replay"),
             "Completed module execution differs from the workflow.",
         )
         request = _completed_request(folder, module, response, mode, identity)
-        if isinstance(request_run := request.get("run"), dict):
+        if "run" in request:
             case_kind = _same_run_scope(
-                request_run, run, identity, f"The {module} request", case_kind
+                request["run"], run, identity, f"The {module} request", case_kind
             )
         if mode in ANSWERED:
             _verify_request_instructions(folder, module, workflow, request)
+    return effective
 
 
 def _completed_request(
@@ -440,7 +446,9 @@ def _verify_call_log(folder: Path, workflow: _Record, message: str) -> str:
     return direct
 
 
-def _check_snapshot(workflow: _Record, seal: _Record, receipt: _Record, pins: _Record) -> None:
+def _check_snapshot(
+    workflow: _Record, seal: _Record, receipt: _Record, pins: _Record, execution: str | None
+) -> None:
     run = _object(workflow.get("run"))
     sealed_run = _object(seal.get("run"))
     requested = list(PUBLIC_S1A_MODULES)
@@ -449,7 +457,7 @@ def _check_snapshot(workflow: _Record, seal: _Record, receipt: _Record, pins: _R
         and run.get("case_kind") == "public"
         and run.get("requested_modules") == requested
         and sealed_run.get("requested_modules") == requested
-        and workflow.get("execution") != "live-provider",
+        and execution != "live-provider",
         "Invalid snapshot run scope.",
     )
     _require(
@@ -643,6 +651,7 @@ class _Inventory:
         entries = workflow.get("rv_snapshot_pins", [])
         if not isinstance(entries, list):
             raise SealedArchiveError("Invalid RV snapshot pins.")
+        pins: list[RvSnapshotPin] = []
         for entry in entries:
             try:
                 pin = RvSnapshotPin.model_validate(entry)
@@ -651,6 +660,12 @@ class _Inventory:
             if pin.gap is None:
                 path = _confined_path(pin.path)
                 self._take_if_new(f"{folder}/{path}", _digest(pin.content_sha256))
+            pins.append(pin)
+        if pins:
+            try:
+                verify_pinned_rv_snapshots((self.stage or self.root) / folder, pins)
+            except ValueError as error:
+                raise SealedArchiveError(str(error)) from error
 
     def _news_pack(self, folder: str, pin: object) -> None:
         relative = f"{folder}/inputs/{_NEWS_PACK}"
@@ -662,12 +677,9 @@ class _Inventory:
         if (changes := seal.get("changes")) is None:
             _require("changes.json" not in pins, "Delivery changes pack differs from the seal.")
             return
-        entry = _object(changes)
-        digest = _digest(entry.get("sha256"))
+        path, digest = _pin_parts(changes)
         _require(pins.get("changes.json") == digest, "Delivery changes pack differs from the seal.")
-        if "path" in entry:
-            path = _confined_path(entry["path"])
-            self._take_if_new(f"{folder}/{path}", digest)
+        self._take_if_new(f"{folder}/{path}", digest)
 
     def children(self, path: Path, *, optional: bool = False, count: bool = True) -> list[Path]:
         if not _directory(path):
@@ -852,10 +864,12 @@ class _Inventory:
         staged = self.stage or self.root
         view = _json(staged / relative / "view.json", _digest(pins.get("view.json")))
         identity, case_kind = _verify_run_identity(seal, workflow, view, snapshot=snapshot)
-        _verify_completed_execution(staged / folder, completion, workflow, identity, case_kind)
+        execution = _verify_completed_execution(
+            staged / folder, completion, workflow, identity, case_kind
+        )
         receipt = _json(staged / relative / _RECEIPT, receipt_sha)
         if snapshot:
-            _check_snapshot(workflow, seal, receipt, pins)
+            _check_snapshot(workflow, seal, receipt, pins, execution)
         else:
             self._verify_report(staged / folder, completion)
         _verify_completion_signal(staged / folder, digest, seal, receipt, extra)

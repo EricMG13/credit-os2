@@ -524,6 +524,37 @@ def test_live_public_fts_reports_missing_passage_mapping_for_multiple_runs(store
     assert _outcome(check(expected_signal_items={})) == lag
 
 
+def test_explicit_public_fts_reports_missing_passage_mapping_for_multiple_runs(
+    stores: Paths,
+) -> None:
+    catalog = stores[CATALOG]
+    _sql(
+        catalog,
+        """INSERT INTO fts_public_passages VALUES
+            ('p2','i1','a','d1','','',''), ('p1','i2','b','d2','','','');""",
+    )
+    check = partial(health, stores, library_is_public_authority=False)
+    expected_runs = {"a": "d1", "b": "d2"}
+    finding = HealthFinding(
+        CATALOG,
+        "fts_public_authority_unavailable",
+        "degraded",
+        "Authoritative passage-to-run mapping unavailable.",
+    )
+    assert check(expected_public_runs=expected_runs) == HealthReport(
+        "degraded", frozenset(), (finding,)
+    )
+    _sql(catalog, "DELETE FROM fts_public_passages WHERE run_folder='b'")
+    assert _outcome(check(expected_public_runs=expected_runs)) == (
+        "unhealthy",
+        {CATALOG},
+        ["fts_public_lag"],
+    )
+    assert check(expected_public_runs={"a": "d1"}).status == "healthy"
+    _sql(catalog, "DELETE FROM fts_public_passages")
+    assert check(expected_public_runs={}).status == "healthy"
+
+
 @pytest.mark.parametrize("isolated", [False, True])
 @pytest.mark.parametrize("length", [0, 1, 31, 32, None])
 def test_wal_header_boundary(tmp_path: Path, isolated: bool, length: int | None) -> None:
