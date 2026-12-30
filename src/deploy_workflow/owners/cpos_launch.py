@@ -28,7 +28,7 @@ import sys
 import tempfile
 import textwrap
 import warnings
-from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal, InvalidOperation
@@ -3210,28 +3210,39 @@ def _cpnews_citation_issues(task: HandoffTask, text: str) -> tuple[str, ...]:
     )
 
 
-_NUM_TOKEN = re.compile(r"\d+(?:,\d{3})*(?:\.\d+)?")
-_OCR_ISO = r"(?:USD|EUR|CAD|GBP|CHF|AUD|JPY|SEK|NOK|DKK|PLN|CZK)"
-_OCR_NUM = r"\d+(?:,\d{3})*(?:\.\d+)?"
-_OCR_SFX = (
-    rf"(?:\s*(?:%|(?:pct|times|basis\s+points?|bps?|thousand|million|billion|mm|mn|bn|[kmbx])\b)"
-    rf"(?:\s*{_OCR_ISO}\b(?!\s*[-\u2212]?\d))?|\s*{_OCR_ISO}\b(?!\s*[-\u2212]?\d))"
+_OCR_SPLIT = re.compile(r"[^\s|]+")
+_OCR_ISO_LIST = (
+    "usd|eur|cad|gbp|chf|aud|jpy|sek|nok|dkk|pln|czk|cny|rmb|hkd|sgd|nzd|"
+    "mxn|brl|inr|krw|zar|huf|ron|try|twd"
 )
-_OCR_CORE = (
-    rf"(?:(?<![A-Za-z0-9])[-\u2212]?(?:US\$|CA\$|C\$|A\$|HK\$|NZ\$|S\$|[$€£¥]|{_OCR_ISO})"
-    rf"\s*[-\u2212]?{_OCR_NUM}(?:{_OCR_SFX})?"
-    rf"|(?<![A-Za-z0-9])[-\u2212]{_OCR_NUM}(?:{_OCR_SFX})?"
-    rf"|(?<![A-Za-z0-9.])\d+(?:,\d{{3}})*\.\d+(?:{_OCR_SFX})?"
-    rf"|(?<![A-Za-z0-9]){_OCR_NUM}{_OCR_SFX})"
+_OCR_UNIT = re.compile(
+    rf"^(?:%|pct|pp|bps?|basis|points?|percentage|x|times|k|m|mm|mn|mio|mln|b|bn|bln|t|tn|"
+    rf"thousand|million|billion|trillion|years?|yrs?|months?|mos?|days?|notches?|"
+    rf"(?:{_OCR_ISO_LIST})(?:k|m|mm|mn|b|bn|t|tn)?)$",
+    re.IGNORECASE,
 )
-_OCR_QUANT_TOKEN = re.compile(rf"(?:\(\s*(?:{_OCR_CORE}|{_OCR_NUM})\s*\)|{_OCR_CORE})", re.I)
-_READER_HEADINGS_CF = frozenset(heading.casefold() for heading in READER_HEADINGS)
-_INVENTORY_H3_CF = frozenset({"search coverage", "source coverage and gaps", "search log"})
-_INVENTORY_HEADER_PHRASES = ("bundle parts searched", "search corpus", "pages searched")
+_OCR_CCY = re.compile(
+    r"^(?:[-+\u2212\u2013\u2014]|[$€£¥₹\uffe5]|(?:US|CA|C|A|HK|NZ|S|R|MX)\$)$", re.IGNORECASE
+)
+_OCR_FRACTION = re.compile(r"^\d+/\d+%?$")
+_OCR_QUARTER_TYPO = re.compile(r"^[qQoO]{1,2}([1-4])$")
+_OCR_HEADER_UNIT_CUE = re.compile(
+    r"\(\s*(?:%|x|bps|years?|months?|[$€£¥₹]|(?:usd|eur|cad|gbp|chf)\b[^)]{0,15})\s*\)"
+    r"|\b(?:leverage|ebitda|coupon|tenor|margin|spread|yield|capex|revenue|debt|fcf)\b",
+    re.IGNORECASE,
+)
+_INVENTORY_H3_CF = frozenset(
+    {"search log", "search coverage", "source coverage and gaps", "evidence search log"}
+)
+_INVENTORY_FINANCIAL_RE = re.compile(
+    rf"(?:[$€£¥₹\uffe5]\s*[-\u2212]?\d|\b(?:{_OCR_ISO_LIST})\s*[-\u2212]?\d"
+    rf"|\d\s*(?:{_OCR_ISO_LIST})\b|\d\s*%|\d+x\b|\d\s*bps?\b|\bbps\b"
+    rf"|\d\s*(?:thousand|million|billion|trillion|mm|mn|bn)\b)",
+    re.IGNORECASE,
+)
 
 
-@dataclass(frozen=True, slots=True)
-class _OcrContext:
+class _OcrContext(NamedTuple):
     index: KeyIndex
     ocr_pages: Mapping[str, frozenset[int]]
     page_counts: Mapping[str, int]
@@ -3244,42 +3255,64 @@ class _OcrSegment(NamedTuple):
     is_inventory_row: bool
 
 
-def _norm_num_tokens(text: str) -> frozenset[str]:
-    tokens: set[str] = set()
-    for raw in _NUM_TOKEN.findall(text):
-        clean = raw.replace(",", "")
-        tokens.add(clean)
-        if clean.isdigit():
-            tokens.add(str(int(clean)))
-    return frozenset(tokens)
+def _clean_ocr_token(raw: str) -> str:
+    tok = raw.lstrip("\"'“‘«„[{")
+    while tok:
+        if tok[-1] in ",;:?!\"'”’»„/" or (tok[-1] == "." and not re.search(r"\d\.\.$", tok)):
+            tok = tok[:-1]
+        elif (tok[-1] == ")" and tok.count(")") > tok.count("(")) or (
+            tok[-1] == "]" and tok.count("]") > tok.count("[")
+        ):
+            tok = tok[:-1]
+        else:
+            break
+    return tok
 
 
-def _canon_ocr_quant(token: str) -> str:
-    return " ".join(token.replace("\u2212", "-").lower().split())
-
-
-def _has_new_ocr_quant(ocr_added: str, native: str) -> bool:
-    native_quant = frozenset(
-        _canon_ocr_quant(match[0]) for match in _OCR_QUANT_TOKEN.finditer(native)
-    )
-    return any(
-        _canon_ocr_quant(match[0]) not in native_quant
-        for match in _OCR_QUANT_TOKEN.finditer(ocr_added)
+def _ocr_cue(tok: str) -> bool:
+    return bool(
+        tok and (_OCR_CCY.fullmatch(tok) or _OCR_UNIT.fullmatch(tok) or tok in {"Fr", "SFr"})
     )
 
 
-def _has_new_ocr_multidigit(ocr_added: str, nat_toks: frozenset[str]) -> bool:
-    for raw in _NUM_TOKEN.findall(ocr_added):
-        clean = raw.replace(",", "")
-        norm = str(int(clean)) if clean.isdigit() else clean
-        if sum(c.isdigit() for c in clean) >= 2 and clean not in nat_toks and norm not in nat_toks:
-            return True
-    return False
+def _join_ocr_token(tokens: Sequence[str], idx: int) -> tuple[bool, str]:
+    tok = tokens[idx]
+    prev_t = tokens[idx - 1] if idx > 0 else ""
+    next_t = tokens[idx + 1] if idx + 1 < len(tokens) else ""
+    prev_cue = prev_t if _ocr_cue(prev_t) else ""
+    is_k_space = re.fullmatch(r"\d{1,3}", tok) and re.fullmatch(r"\d{3}(?:[,.]\d+)?", next_t)
+    next_cue = next_t if (_ocr_cue(next_t) or _OCR_FRACTION.fullmatch(next_t) or is_k_space) else ""
+    if re.fullmatch(r"[0-9]", tok) and not (prev_cue or next_cue):
+        return True, tok
+    return False, "|".join(p for p in (prev_cue, tok, next_cue) if p).replace("\u2212", "-").lower()
+
+
+def _extract_ocr_tokens(
+    text: str, *, skip_quarter_for: str | None = None
+) -> tuple[frozenset[str], frozenset[str], frozenset[str]]:
+    tokens = [c for raw in _OCR_SPLIT.findall(text) if (c := _clean_ocr_token(raw))]
+    plain = frozenset(tok.replace("\u2212", "-").lower() for tok in tokens)
+    sig: set[str] = set()
+    bare1: set[str] = set()
+    for idx, tok in enumerate(tokens):
+        if not re.search(r"\d", tok):
+            continue
+        next_t = tokens[idx + 1] if idx + 1 < len(tokens) else ""
+        if (
+            skip_quarter_for is not None
+            and (qm := _OCR_QUARTER_TYPO.fullmatch(tok)) is not None
+            and re.fullmatch(r"20\d\d", next_t)
+            and re.search(rf"\bq{qm[1]}\b", skip_quarter_for, re.IGNORECASE) is not None
+            and re.search(rf"\b{next_t}\b", skip_quarter_for) is not None
+        ):
+            continue
+        is_b1, item = _join_ocr_token(tokens, idx)
+        (bare1 if is_b1 else sig).add(item)
+    return frozenset(sig), frozenset(bare1), plain
 
 
 def _ocr_added_has_new_figure(page_text: str) -> bool:
-    """True when the page has no text layer (`OCR_MARK`) or OCR-added text introduces a
-    quantitative/financial figure absent as a whole token from the page's native text."""
+    """True when no-text-layer (`OCR_MARK`) or OCR-added text introduces a new figure."""
     if f"[{OCR_MARK}" in page_text:
         return True
     marker = f"[{OCR_ADDED_MARK}"
@@ -3289,26 +3322,28 @@ def _ocr_added_has_new_figure(page_text: str) -> bool:
     if "]" not in rest:
         return True
     ocr_added = rest.split("]", 1)[1]
-    return _has_new_ocr_quant(ocr_added, native) or _has_new_ocr_multidigit(
-        ocr_added, _norm_num_tokens(native)
+    nat_sig, nat_b1, nat_plain = _extract_ocr_tokens(native)
+    ocr_sig, ocr_b1, _ = _extract_ocr_tokens(ocr_added, skip_quarter_for=native)
+    if ocr_sig - (nat_sig | nat_plain):
+        return True
+    new_b1 = ocr_b1 - nat_b1 - nat_plain
+    return len(new_b1) >= 3 or bool(
+        new_b1 and (_OCR_HEADER_UNIT_CUE.search(native) or _OCR_HEADER_UNIT_CUE.search(ocr_added))
     )
 
 
 def _ocr_pages_and_counts(task: HandoffTask) -> tuple[dict[str, frozenset[int]], dict[str, int]]:
-    """OCR-flagged pages and total page counts for each PDF source with flagged pages."""
     found: dict[str, frozenset[int]] = {}
     counts: dict[str, int] = {}
     for name, raw in task.sources.items():
         if raw.startswith(b"%PDF"):
-            all_pages = _pages(name, raw)
-            pages = frozenset(n for n, t in enumerate(all_pages, 1) if _ocr_added_has_new_figure(t))
-            if pages:
-                found[name], counts[name] = pages, len(all_pages)
+            ps = _pages(name, raw)
+            if pages := frozenset(n for n, t in enumerate(ps, 1) if _ocr_added_has_new_figure(t)):
+                found[name], counts[name] = pages, len(ps)
     return found, counts
 
 
 def _ocr_pages(task: HandoffTask) -> dict[str, frozenset[int]]:
-    """For each PDF source the module was sent, the pages whose handoff text was read by OCR."""
     return _ocr_pages_and_counts(task)[0]
 
 
@@ -3377,51 +3412,28 @@ def _row_source(
     return sources.get(" ".join(cells[0].strip("`* ").split())) if cells else None
 
 
-def _update_headings(line: str, h2: str, h3: str) -> tuple[str, str]:
-    stripped = line.lstrip()
-    if len(line) - len(stripped) > 3:
-        return h2, h3
-    heading = heading_of(stripped)
-    if heading is None:
-        return h2, h3
-    level, title = heading
-    title_cf = title.casefold()
-    if level == 1:
-        return "", ""
-    if level == 2:
-        return title_cf, ""
-    if level == 3:
-        return h2, title_cf
-    return h2, h3
+def _update_ocr_headings(line: str, headings: dict[int, str]) -> None:
+    stripped = line.lstrip(" ")
+    if len(line) - len(stripped) <= 3 and (heading := heading_of(stripped)) is not None:
+        level, title = heading
+        for lvl in range(level, 7):
+            headings.pop(lvl, None)
+        headings[level] = re.sub(r"[ \t]+#+[ \t]*$", "", title).strip().casefold()
 
 
-def _is_header_row(
-    headers: Sequence[str] | None, lines: Sequence[str], idx: int, cells: Sequence[str]
-) -> bool:
-    if headers is not None or idx + 1 >= len(lines) or not lines[idx + 1].lstrip().startswith("|"):
+def _is_inventory_row(cells: Sequence[str], h2: str, sub: str) -> bool:
+    if h2 != "findings" or sub not in _INVENTORY_H3_CF or len(cells) < 2:
         return False
-    sep = _table_cells(lines[idx + 1])
-    return len(sep) == len(cells) and all(_TABLE_SEP.fullmatch(c) for c in sep)
-
-
-def _is_inventory_row(
-    cells: Sequence[str], headers: Sequence[str] | None, h2: str, h3: str
-) -> bool:
-    if h2 == "sources" or h3 in _READER_HEADINGS_CF or h3 == "source coverage and period fit":
-        return False
-    first = cells[0].strip("`* ") if cells else ""
-    if first == "S00" and "search corpus" in " ".join(cells[:2]).casefold():
-        return True
-    if first.casefold().startswith("supplied issuer documents") and h3 in _INVENTORY_H3_CF:
-        return True
-    return headers is not None and any(
-        phrase in header.casefold() for header in headers for phrase in _INVENTORY_HEADER_PHRASES
-    )
+    first = cells[0].strip()
+    is_inv = (
+        first == "S00" and "search corpus" in cells[1].strip().casefold()
+    ) or first.casefold().startswith("supplied issuer documents")
+    return is_inv and not any(_INVENTORY_FINANCIAL_RE.search(cell) for cell in cells)
 
 
 def _ocr_segments(lines: Sequence[str], source_names: Mapping[str, str]) -> Iterator[_OcrSegment]:
     headers: list[str] | None = None
-    h2 = h3 = ""
+    headings: dict[int, str] = {}
     fence: tuple[str, int] | None = None
     in_comment = False
     for line_no, raw in enumerate(lines, 1):
@@ -3432,19 +3444,22 @@ def _ocr_segments(lines: Sequence[str], source_names: Mapping[str, str]) -> Iter
             continue
         if not line.lstrip().startswith("|"):
             headers = None
-            h2, h3 = _update_headings(line, h2, h3)
+            _update_ocr_headings(line, headings)
             yield _OcrSegment(line_no, line, None, False)
             continue
         cells = _table_cells(line)
-        if _is_header_row(headers, lines, line_no - 1, cells):
-            headers = cells
-            continue
+        if headers is None and line_no < len(lines) and lines[line_no].lstrip().startswith("|"):
+            sep = _table_cells(lines[line_no])
+            if len(sep) == len(cells) and all(_TABLE_SEP.fullmatch(c) for c in sep):
+                headers = cells
+                continue
         if all(_TABLE_SEP.fullmatch(c) for c in cells):
             continue
         row_src = _row_source(cells, headers, source_names)
-        inventory_row = _is_inventory_row(cells, headers, h2, h3)
+        sub = next((headings[lvl] for lvl in range(6, 2, -1) if lvl in headings), "")
+        inv = _is_inventory_row(cells, headings.get(2, ""), sub)
         for col_index, cell in enumerate(cells):
-            yield _OcrSegment(line_no, cell, row_src if col_index > 0 else None, inventory_row)
+            yield _OcrSegment(line_no, cell, row_src if col_index > 0 else None, inv)
 
 
 def _citation_ends(segment: str, index: KeyIndex) -> dict[int, int]:
@@ -3460,39 +3475,7 @@ def _citation_ends(segment: str, index: KeyIndex) -> dict[int, int]:
 def _bounded_citation_snippet(segment: str, pos: int, end_pos: int | None) -> str:
     raw = segment[pos : end_pos if end_pos is not None else min(len(segment), pos + 60)]
     cleaned = " ".join(raw.replace("`", "").replace("\r", " ").replace("\n", " ").split())
-    if len(cleaned) <= 60:
-        return cleaned
-    return f"{cleaned[:57].rstrip()}..."
-
-
-def _is_exempt_inventory_loc(
-    page_end: int | None, target: str, first: int, page_counts: Mapping[str, int]
-) -> bool:
-    return (
-        first == 1
-        and page_end is not None
-        and page_end == page_counts.get(target)
-        and page_end >= 3
-    )
-
-
-def _is_grouped_citation(groups: Sequence[tuple[int, int]], pos: int, end_pos: int | None) -> bool:
-    group_end = end_pos if end_pos is not None else pos + 1
-    return any(start < group_end <= end for start, end in groups)
-
-
-def _record_ocr_sites(
-    flagged: dict[tuple[str, int], list[tuple[int, str]]],
-    target: str,
-    pages: Iterable[int],
-    span: range,
-    site: tuple[int, str],
-) -> None:
-    for number in pages:
-        if number in span:
-            sites = flagged.setdefault((target, number), [])
-            if site not in sites:
-                sites.append(site)
+    return cleaned if len(cleaned) <= 60 else f"{cleaned[:57].rstrip()}..."
 
 
 def _scan_ocr_segment(
@@ -3508,45 +3491,39 @@ def _scan_ocr_segment(
     for pos, loc in scan(segment.text, context.index, row_key=row_key):
         if loc["kind"] != "issuer_page":
             continue
-        target, first = loc["source"], loc["page"]
+        target, first, page_end = loc["source"], loc["page"], loc["page_end"]
         if target is None or first is None or target not in context.ocr_pages:
             continue
         end_pos = ends.get(pos)
-        if _is_grouped_citation(groups, pos, end_pos):
+        group_end = end_pos if end_pos is not None else pos + 1
+        if any(start < group_end <= end for start, end in groups):
             continue
-        exempt = segment.is_inventory_row and _is_exempt_inventory_loc(
-            loc["page_end"], target, first, context.page_counts
-        )
-        if exempt:
+        if (
+            segment.is_inventory_row
+            and not segment.text.strip().startswith(BASIS_LINE)
+            and BASIS_LINE not in segment.text
+            and first == 1
+            and page_end is not None
+            and page_end == context.page_counts.get(target)
+            and page_end >= 3
+        ):
             continue
-        span = range(first, (loc["page_end"] or first) + 1)
+        span = range(first, (page_end or first) + 1)
         site = (segment.line_no, _bounded_citation_snippet(segment.text, pos, end_pos))
-        _record_ocr_sites(flagged, target, sorted(context.ocr_pages[target]), span, site)
-
-
-def _format_ocr_sites(sites: Sequence[tuple[int, str]]) -> str:
-    if not sites:
-        return ""
-    shown = ", ".join(f"line {line_no} ({snippet})" for line_no, snippet in sites[:3])
-    extra = len(sites) - 3
-    if extra > 0:
-        return f" Unmarked citations: {shown}, +{extra} more."
-    return f" Unmarked citations: {shown}."
-
-
-def _ocr_prior_matches(prior: tuple[str, ...] | None, name: str, number: int) -> bool:
-    if prior is None:
-        return True
-    prefix = f"`{name}` page {number} was read by OCR"
-    return any(item.startswith(prefix) for item in prior)
+        for number in sorted(context.ocr_pages[target]):
+            if number in span and site not in (sites := flagged.setdefault((target, number), [])):
+                sites.append(site)
 
 
 def _format_ocr_issue(name: str, number: int, sites: Sequence[tuple[int, str]]) -> str:
+    shown = ", ".join(f"line {line_no} ({snippet})" for line_no, snippet in sites[:3])
+    extra = f", +{len(sites) - 3} more" if len(sites) > 3 else ""
+    site_note = f" Unmarked citations: {shown}{extra}." if sites else ""
     return (
         f"`{name}` page {number} was read by OCR, so its figures may be misread: check each "
         "figure taken from it against the original's arithmetic or another page, then add "
         f"`; {BASIS_OCR}` as its own item after the citation in the Basis line or Source cell, "
-        f"as in `{name}, page {number}; {BASIS_OCR}`.{_format_ocr_sites(sites)}"
+        f"as in `{name}, page {number}; {BASIS_OCR}`.{site_note}"
     )
 
 
@@ -3579,7 +3556,8 @@ def _ocr_citation_issues(task: HandoffTask, text: str) -> tuple[str, ...]:
     return tuple(
         _format_ocr_issue(name, number, sites)
         for (name, number), sites in sorted(flagged.items())
-        if _ocr_prior_matches(prior, name, number)
+        if prior is None
+        or any(i.startswith(f"`{name}` page {number} was read by OCR") for i in prior)
     )
 
 
