@@ -1,0 +1,242 @@
+"""W2-E03 and W2-E04 against the real Admin HTTP server and nine SQLite stores."""
+
+import hashlib
+import json
+import os
+import shutil
+from contextlib import closing
+from datetime import datetime
+from pathlib import Path
+from typing import Any, NamedTuple
+from unittest.mock import Mock
+
+import pytest
+from test_ae8_storage_isolation_backup_answer_key import _rows, _zones, local_appdata
+from test_iq_50a_schema_migration import _write_authority
+from test_iq_70a_ops_health import _sql
+from test_p4_01e_wiring import MAINT, _request
+from test_p4_01e_wiring import app as admin_server
+
+from deploy_workflow.storage_core.external_authority import AUTHORITY_ENV
+from react_frontend import Server, routes_admin_ops
+from tools import backup_stores
+
+__all__ = ("admin_server", "local_appdata")
+OVERVIEW = "/admin/api/overview"
+DRILL = MAINT + "restore-drill"
+PINS = "SELECT generation, authority_revision FROM host_restore_state WHERE singleton = 1"
+MARKER = "private marker payload USD"
+SIGNAL_LAG = {"index": "fts_signal_authority_unavailable", "reason": "Authority unavailable."}
+
+
+class AdminApp(NamedTuple):
+    server: Server
+    admin: str
+    files: dict[str, Path]
+    authority: Path
+
+    def request(self, method: str, path: str, body: object = None) -> tuple[int, dict[str, Any]]:
+        data = json.dumps({} if body is None else body).encode()
+        status, _, raw = _request(self.server, method, path, self.admin, data)
+        return status, json.loads(raw)
+
+    def get(self, path: str) -> dict[str, Any]:
+        status, body = self.request("GET", path)
+        assert status == 200
+        return body
+
+    def backup(self) -> Path:
+        assert self.request("POST", MAINT + "backup")[0] == 200
+        return max((self.files["host_private.db"].parent / "backups").glob("backup-[0-9]*"))
+
+
+@pytest.fixture(name="app")
+def _app(admin_server: tuple[Server, str, str], tmp_path: Path) -> AdminApp:
+    files = _zones(tmp_path).files()
+    _sql(files["host_private.db"], "INSERT INTO host_restore_state VALUES (1, 7, 'original')")
+    return AdminApp(*admin_server[:2], files, tmp_path / "authority.json")
+
+
+def test_w2_e03_overview_health(app: AdminApp, monkeypatch: pytest.MonkeyPatch) -> None:
+    sql = f"""INSERT INTO watchlists(id,owner,name,kind,items,shared,desk_default,preset,created_at,
+        updated_at,pending_marker) VALUES ('w',1,'w','issuers','[]',0,0,0,'','','{MARKER}')"""
+    _sql(app.files["watchlists.db"], sql)
+    authority_before = _live_pins(app)
+    sidecars = [db.with_name(db.name + s) for db in app.files.values() for s in ("-wal", "-shm")]
+    before = {path for path in sidecars if path.exists()}
+    body = app.get(OVERVIEW)
+    assert {path for path in sidecars if path.exists()} == before
+    assert not any(path.name.startswith(("accounts.db-", "watchlists.db-")) for path in before)
+    assert _live_pins(app) == authority_before
+    assert body["k12Health"] == {
+        "status": "degraded",
+        "authorityComplete": True,
+        "authorityRevision": "original",
+        "schemaMismatches": [],
+        "missingEditions": [],
+        "ftsLag": [SIGNAL_LAG],
+        "pendingMarkers": [{"store": "watchlists.db", "kind": "pending_watchlists", "count": 1}],
+    }
+    rendered = json.dumps(body)
+    assert MARKER not in rendered and not routes_admin_ops._FORBIDDEN_COPY.search(rendered)
+    _write_authority(app.authority, authority_revision="USD", reconciliation_complete=True)
+    for revision in ("Unavailable", None):
+        health = (body := app.get(OVERVIEW))["k12Health"]
+        assert health["status"] == "unhealthy" and health["authorityComplete"] is False
+        assert health["authorityRevision"] == revision
+        assert "USD" not in json.dumps(body)
+        monkeypatch.delenv(AUTHORITY_ENV, raising=False)
+    app.files["screens.db"].with_name("screens.db-wal").write_bytes(b"stray-wal")
+    _sql(app.files["watchlists.db"], "DROP TABLE watchlists")
+    health = app.get(OVERVIEW)["k12Health"]
+    assert "screens.db" in {row["store"] for row in health["schemaMismatches"]}
+    assert not app.files["screens.db"].with_name("screens.db-shm").exists()
+    assert [row["kind"] for row in health["pendingMarkers"]] == ["pending_marker_table_missing"]
+
+
+def _publish(app: AdminApp, digest: str, revision: str = "'revision-7'") -> None:
+    sql = f"""INSERT INTO deliv_revisions VALUES ({revision},'i','run','digest',1,
+             'public','','published',0,1,NULL,'{{}}','{digest}','')"""
+    _sql(app.files["host_private.db"], sql)
+
+
+@pytest.mark.parametrize("kind", ["library", "text", "blob"])
+def test_w2_e03_published_content_health(app: AdminApp, kind: str) -> None:
+    digest = "a" * 64
+    if kind == "library":
+        sql = f"""INSERT INTO runs VALUES ('pub','pub',NULL,'i',NULL,'Issuer',NULL,NULL,NULL,NULL,
+                 'public',NULL,NULL,NULL,1,1,0,'','','','{digest}','','{{}}','{{}}','[]','[]','')"""
+        _sql(app.files["library.db"], sql)
+        reason = "Index membership or revisions are stale. Rebuild required."
+        key, rows = "ftsLag", [{"index": "fts_public_lag", "reason": reason}, SIGNAL_LAG]
+    else:
+        _publish(app, digest, "CAST('opaque-id' AS BLOB)" if kind == "blob" else "'revision-7'")
+        rev = "Unavailable" if kind == "blob" else "revision-7"
+        key, rows = "missingEditions", [{"revisionId": rev, "reason": "Edition file is missing."}]
+    status, _, raw = _request(app.server, "GET", OVERVIEW, app.admin)
+    assert status == 200 and b"opaque-id" not in raw
+    assert (health := json.loads(raw)["k12Health"])["status"] == "unhealthy" and health[key] == rows
+
+
+def _live_pins(app: AdminApp) -> tuple[bytes, list[object]]:
+    return app.authority.read_bytes(), _rows(app.files["host_private.db"], PINS)
+
+
+def test_w2_e04_status_and_restore_drill(app: AdminApp, monkeypatch: pytest.MonkeyPatch) -> None:
+    older = app.backup()
+    shutil.copytree(older, older.with_name("backup-..existing"))
+    invalid_ids: list[object] = ["../evil", "backup-..", "backup-..existing", "backup-missing", 42]
+    if os.name != "nt":
+        older.with_name("backup-link").symlink_to(older, target_is_directory=True)
+        invalid_ids.append("backup-link")
+    with routes_admin_ops._MAINTENANCE_LOCK:
+        for payload in ({}, {"reason": "   "}, {"reason": 17}):
+            assert app.request("POST", DRILL, payload) == (400, {"error": "reason_required"})
+        for invalid_id in invalid_ids:
+            payload = {"reason": "valid", "backup_id": invalid_id}
+            assert app.request("POST", DRILL, payload) == (400, {"error": "invalid_backup_id"})
+    assert app.request("POST", DRILL, {"reason": "x" * (16 * 1024)})[0] == 413
+    newer = app.backup()
+    os.utime(older / "manifest.json", ((newer / "manifest.json").stat().st_mtime + 60,) * 2)
+    copies = [older.with_name(f"backup-20000101T000000{i:06}Z-copy") for i in reversed(range(63))]
+    for copy in copies:
+        shutil.copytree(older, copy)
+    verify = Mock(wraps=backup_stores._verify_copy)
+    monkeypatch.setattr(backup_stores, "_verify_copy", verify)
+    metadata = app.get(MAINT + "status")
+    assert verify.call_count == 585
+    verify.reset_mock()
+    assert app.get(MAINT + "status") == metadata and verify.call_count == 9
+    assert all(copies[-1].resolve() in call.args[0].parents for call in verify.call_args_list)
+    assert [row["id"] for row in metadata["backups"]] == [p.name for p in (newer, older, *copies)]
+    assert all(row["verified"] is True for row in metadata["backups"])
+    created = datetime.strptime(newer.name.split("-")[1], "%Y%m%dT%H%M%S%fZ").isoformat() + "+00:00"
+    assert metadata["backups"][0] == {"id": newer.name, "verified": True, "createdAt": created}
+    assert metadata["lastVerifiedBackup"] == {"id": newer.name, "verifiedAt": created}
+    assert metadata["authorityState"] == {"complete": True, "revision": "original"}
+    monkeypatch.setattr(backup_stores, "restore", restore := Mock(wraps=backup_stores.restore))
+    assert (before := _live_pins(app))[1] == [(7, "original")]
+    for selected, payload in (
+        (older, {"reason": "  Quarterly drill  ", "backup_id": older.name}),
+        (newer, {"reason": "x" * 501}),
+    ):
+        status, receipt = app.request("POST", DRILL, payload)
+        assert (status, receipt["status"], _live_pins(app)) == (200, "ok", before)
+        assert restore.call_args.args[0] == selected.resolve()
+    assert verify.call_count == 45  # Nine on refresh, plus 18 per restore.
+    query = "SELECT reason FROM adm_audit_log WHERE target = 'restore-drill' ORDER BY id"
+    assert _rows(app.files["host_private.db"], query) == [("Quarterly drill",), ("x" * 500,)]
+    message = app.get(MAINT + "jobs")["logs"][0]["message"]
+    assert message == "Backup restored and verified in isolated store paths."
+
+
+@pytest.mark.parametrize("damage", ["copy", "edition", "alias", "schema", "published", "omitted"])
+def test_w2_e04_default_skips_unverified_backup(
+    app: AdminApp, damage: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    content = b"<html>Report</html>"
+    digest = hashlib.sha256(content).hexdigest()
+    if damage in ("published", "omitted"):
+        _publish(app, digest)
+    edition = app.files["host_private.db"].parent / "editions" / f"{digest}.html"
+    edition.parent.mkdir(mode=0o700)
+    edition.write_bytes(content)
+    verified = app.backup()
+    edition.write_bytes(content.lower() if damage == "published" else content)
+    manifest = (unverified := app.backup()) / "manifest.json"
+    stores = (metadata := json.loads(manifest.read_bytes()))["stores"]
+    if damage != "published":
+        assert [row["verified"] for row in app.get(MAINT + "status")["backups"]] == [True, True]
+    if damage == "copy":
+        _sql(unverified / stores["watchlists.db"]["file"], "CREATE TABLE unexpected (value TEXT)")
+    elif damage == "edition":
+        (unverified / metadata["editions"][0]["file"]).unlink()
+    elif damage == "published":
+        assert metadata["editions"][0]["sha256"] == hashlib.sha256(content.lower()).hexdigest()
+    else:
+        if damage == "schema":
+            path = unverified / (record := stores["_engine/market.sqlite"])["file"]
+            _sql(path, "PRAGMA user_version = 1")
+            with closing(backup_stores._open(path, "ro&immutable=1")) as db:
+                record["logical_sha256"] = backup_stores._logical_digest(db)
+        elif damage == "alias":
+            record = dict(stores["watchlists.db"])
+            alias = record["file"].replace("watchlists.db", "Watchlists.db")
+            record["file"] = alias if (unverified / alias).exists() else record["file"]
+            stores["screens.db"] = record
+        else:
+            del metadata["editions"]
+        manifest.write_text(json.dumps(metadata), encoding="utf-8")
+    assert (status := app.get(MAINT + "status"))["lastVerifiedBackup"]["id"] == verified.name
+    assert [row["verified"] for row in status["backups"]] == [False, True]
+    monkeypatch.setattr(backup_stores, "restore", restore := Mock(wraps=backup_stores.restore))
+    before = _live_pins(app)
+    assert app.request("POST", DRILL, {"reason": "verify", "backup_id": None})[0] == 200
+    assert restore.call_args.args[0] == verified.resolve() and _live_pins(app) == before
+
+
+def test_w2_e04_post_reconcile_failure(app: AdminApp, monkeypatch: pytest.MonkeyPatch) -> None:
+    app.backup()
+    before = _live_pins(app)
+    with monkeypatch.context() as patch:
+        patch.setattr(routes_admin_ops, "_record_maintenance", audit := Mock(return_value=False))
+        status, receipt = app.request("POST", DRILL, {"reason": "Check audit failure"})
+        assert audit.call_args.args[3]["status"] == "ok"
+        assert (status, receipt["ok"], receipt["status"]) == (500, False, "failed")
+        assert _live_pins(app) == before
+    sync_directory = backup_stores._sync_directory
+    advanced = []
+
+    def fail_after_reconciliation(path: Path) -> None:
+        if path.name == "private" and path.parent.name.startswith("credit-os-restore-"):
+            authority = path.parent / "drill-authority.json"
+            if os.name == "posix":
+                assert authority.stat().st_mode & 0o777 == 0o600
+            advanced.append(json.loads(authority.read_bytes())["restore_generation"])
+            assert _rows(path / "host_private.db", PINS) == [(8, "original")]
+            raise OSError("isolated restore directory sync failed")
+        sync_directory(path)
+
+    monkeypatch.setattr(backup_stores, "_sync_directory", fail_after_reconciliation)
+    status, receipt = app.request("POST", DRILL, {"reason": "Failed drill"})
+    assert (status, receipt["status"], advanced, _live_pins(app)) == (500, "failed", [7], before)
