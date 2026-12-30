@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import { makeDeferred } from "../iqTestHelpers";
 import { AppComposerPanel } from "./AppComposerPanel";
 import { AppTemplatesPanel } from "./AppTemplatesPanel";
 import type { AppTemplatesResponse, StarterTemplate } from "./appsApi";
@@ -87,13 +88,6 @@ const writes = (fetch: ReturnType<typeof fixture>) =>
 const bodyOf = (init?: RequestInit): unknown =>
   typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
 const refocus = () => fireEvent.focus(window);
-function pendingResponse() {
-  let finish: (value: Response) => void = vi.fn();
-  const response = new Promise<Response>((resolve) => {
-    finish = resolve;
-  });
-  return { finish, response };
-}
 async function openTemplates() {
   fireEvent.click(await screen.findByRole("button", { name: "Templates" }));
   await screen.findByRole("heading", { name: relativeValue.title });
@@ -258,8 +252,8 @@ it("recovers from dual post-create failures and defers focus through save and at
   let listReads = 0;
   let appReads = 0;
   let archived = false;
-  const save = pendingResponse();
-  const attach = pendingResponse();
+  const save = makeDeferred();
+  const attach = makeDeferred();
   const app = { ...receipt, definition: { title: relativeValue.title, blocks: [context] } };
   const fetch = fixture((path) => {
     if (path === appsPath) {
@@ -272,8 +266,8 @@ it("recovers from dual post-create failures and defers focus through save and at
     if (path.endsWith("/instantiate")) return created(relativeValue);
     if (path === appPath)
       return ++appReads === 1 ? refusal(503, "unavailable") : Response.json(app);
-    if (path === `${appPath}/versions`) return save.response;
-    if (path === `${appPath}/screen-ref`) return attach.response;
+    if (path === `${appPath}/versions`) return save.promise;
+    if (path === `${appPath}/screen-ref`) return attach.promise;
   });
   render(<AppComposerPanel />);
   fireEvent.change(await screen.findByLabelText("Saved apps"), { target: { value: old.appId } });
@@ -289,6 +283,7 @@ it("recovers from dual post-create failures and defers focus through save and at
   fireEvent.change(savedApps(), { target: { value: appId } });
   await waitFor(() => {
     expect(screen.getByLabelText(/^Title/)).toHaveValue(relativeValue.title);
+    expect(button("Save version")).toBeEnabled();
   });
   expect(appReads).toBe(2);
   expect(writes(fetch)).toHaveLength(1);
@@ -298,8 +293,11 @@ it("recovers from dual post-create failures and defers focus through save and at
   expect(screen.getByRole("form", { name: "App composer" })).toBe(form);
   fireEvent.click(button("Save version"));
   expect(writes(fetch)).toHaveLength(2);
-  save.finish(Response.json({ ...receipt, rev: 2, version: 2 }));
+  save.resolve(Response.json({ ...receipt, rev: 2, version: 2 }));
   expect(await screen.findByText("Saved version 2.")).toBeVisible();
+  await waitFor(() => {
+    expect(button("Attach to screen")).toBeEnabled();
+  });
   expect(savedApps()).toHaveValue(appId);
   fireEvent.change(screen.getByLabelText("Screen ID"), { target: { value: "screen-1" } });
   fireEvent.click(button("Attach to screen"));
@@ -309,7 +307,7 @@ it("recovers from dual post-create failures and defers focus through save and at
   expect(writes(fetch)).toHaveLength(3);
   expect(bodyOf(writes(fetch).at(-1)?.[1])).toMatchObject({ expectedRev: 2, screenId: "screen-1" });
   archived = true;
-  attach.finish(Response.json({ ...receipt, rev: 3, version: 2 }));
+  attach.resolve(Response.json({ ...receipt, rev: 3, version: 2 }));
   expect(await screen.findByText("App attached to screen.")).toBeVisible();
   await waitFor(() => {
     expect(screen.queryByRole("option", { name: relativeValue.title })).toBeNull();
@@ -319,12 +317,12 @@ it("recovers from dual post-create failures and defers focus through save and at
   expect(appReads).toBe(2);
 });
 it.each([false, true])("defers focus during writes (viewer changed: %s)", async (switchViewer) => {
-  const write = pendingResponse();
-  const reload = pendingResponse();
+  const write = makeDeferred();
+  const reload = makeDeferred();
   let galleryReads = 0;
   const fetch = fixture((path) => {
-    if (path === templatePath && ++galleryReads > 1) return reload.response;
-    if (path.endsWith("/instantiate")) return write.response;
+    if (path === templatePath && ++galleryReads > 1) return reload.promise;
+    if (path.endsWith("/instantiate")) return write.promise;
   });
   const { rerender } = render(<AppComposerPanel viewerId={1} />);
   await openTemplates();
@@ -342,8 +340,8 @@ it.each([false, true])("defers focus during writes (viewer changed: %s)", async 
   expect(galleryReads).toBe(1);
   if (switchViewer) rerender(<AppComposerPanel viewerId={2} />);
   await act(async () => {
-    write.finish(created(relativeValue));
-    await write.response;
+    write.resolve(created(relativeValue));
+    await write.promise;
   });
   await waitFor(() => {
     expect(catalogueReads()).toHaveLength(2);
@@ -354,7 +352,7 @@ it.each([false, true])("defers focus during writes (viewer changed: %s)", async 
   if (switchViewer) return;
   fireEvent.click(button("Templates"));
   expect(screen.queryByRole("button", { name: "Use defaults" })).toBeNull();
-  reload.finish(Response.json({ ...gallery, templates: [relativeValue, earnings] }));
+  reload.resolve(Response.json({ ...gallery, templates: [relativeValue, earnings] }));
   expect(await screen.findByRole("heading", { name: earnings.title })).toBeVisible();
   expect(screen.queryByRole("heading", { name: newIssue.title })).toBeNull();
   expect(defaults()).toBeEnabled();
