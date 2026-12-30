@@ -1,5 +1,6 @@
 """Discard stale projections after an authority transition or isolated restore."""
 
+import json
 import sqlite3
 from collections.abc import Iterable, Iterator, Mapping
 from contextlib import ExitStack, closing, contextmanager
@@ -211,13 +212,61 @@ def _purge_screen_previews(db: sqlite3.Connection, auth: Authority) -> None:
         )
 
 
+def _fts_phrase(text: str) -> str:
+    """`text` as one quoted FTS5 phrase, so query syntax in it is plain text."""
+    return '"' + text.replace("\x00", " ").replace('"', '""') + '"'
+
+
+def _title_matches_fts(db: sqlite3.Connection, story_id: int, query: str) -> bool:
+    sql = "SELECT 1 FROM stories_fts WHERE stories_fts MATCH ? AND rowid = ?"
+    return db.execute(sql, (f"{{title}} : ({query})", story_id)).fetchone() is not None
+
+
+def _prune_signal_excerpt_links(
+    db: sqlite3.Connection, tables: set[str], source_id: int, kind: str
+) -> None:
+    if "stories_fts" not in tables:
+        return
+    if {"topic_stories", "topics"} <= tables:
+        sql_topics = (
+            "SELECT ts.topic_id, ts.story_id, t.keywords FROM topic_stories ts"
+            " JOIN stories s ON s.id = ts.story_id JOIN topics t ON t.id = ts.topic_id"
+            " WHERE s.source_id = ?"
+        )
+        for topic_id, story_id, keywords_json in db.execute(sql_topics, (source_id,)).fetchall():
+            keywords = json.loads(keywords_json)
+            if not any(
+                _title_matches_fts(db, int(story_id), _fts_phrase(str(kw))) for kw in keywords
+            ):
+                db.execute(
+                    "DELETE FROM topic_stories WHERE topic_id = ? AND story_id = ?",
+                    (topic_id, story_id),
+                )
+    if kind != "filing" and {"issuer_stories", "issuers"} <= tables:
+        sql_issuers = (
+            "SELECT l.issuer_id, l.story_id, i.name, i.aliases FROM issuer_stories l"
+            " JOIN stories s ON s.id = l.story_id JOIN issuers i ON i.id = l.issuer_id"
+            " WHERE s.source_id = ?"
+        )
+        issuer_links = db.execute(sql_issuers, (source_id,)).fetchall()
+        for issuer_id, story_id, name, aliases_json in issuer_links:
+            phrases = [str(name), *(str(alias) for alias in json.loads(aliases_json))]
+            query = " OR ".join(_fts_phrase(phrase) for phrase in phrases)
+            if not phrases or not _title_matches_fts(db, int(story_id), query):
+                db.execute(
+                    "DELETE FROM issuer_stories WHERE issuer_id = ? AND story_id = ?",
+                    (issuer_id, story_id),
+                )
+
+
 def _clear_signal_stories(
-    db: sqlite3.Connection, tables: set[str], source_id: int, *, clear_excerpt: bool
+    db: sqlite3.Connection, tables: set[str], source_id: int, kind: str, *, clear_excerpt: bool
 ) -> None:
     if "stories" not in tables:
         return
     if clear_excerpt:
         db.execute("UPDATE stories SET summary = '' WHERE source_id = ?", (source_id,))
+        _prune_signal_excerpt_links(db, tables, source_id, kind)
     for table, sql in _SIGNAL_AI_DELETES.items():
         if table in tables:
             db.execute(sql, (source_id,))
@@ -225,7 +274,7 @@ def _clear_signal_stories(
 
 def _reconcile_signal(db: sqlite3.Connection, auth: Authority) -> None:
     rows = db.execute(
-        "SELECT id, state, shared_excerpt_permitted, ai_permitted, excerpt_epoch, ai_epoch"
+        "SELECT id, kind, state, shared_excerpt_permitted, ai_permitted, excerpt_epoch, ai_epoch"
         " FROM sources"
     ).fetchall()
     tables = {name for (name,) in db.execute("SELECT name FROM sqlite_schema WHERE type = 'table'")}
@@ -238,7 +287,7 @@ def _reconcile_signal(db: sqlite3.Connection, auth: Authority) -> None:
         ai = int(row["ai_permitted"]) == 1
         if row["state"] != "approved" and not excerpt and not ai:
             continue
-        _clear_signal_stories(db, tables, source_id, clear_excerpt=excerpt)
+        _clear_signal_stories(db, tables, source_id, str(row["kind"]), clear_excerpt=excerpt)
         db.execute(
             "UPDATE sources SET state = 'paused', shared_excerpt_permitted = 0, ai_permitted = 0,"
             " excerpt_epoch = ?, ai_epoch = ? WHERE id = ?",

@@ -286,6 +286,38 @@ def _relist_archive_files(bundle: Path, manifest: dict[str, Any]) -> None:
     (bundle / archive.MANIFEST_NAME).write_text(json.dumps(manifest), encoding="utf-8")
 
 
+def test_archive_and_verify_refuse_omitted_snapshot_signal_item(tmp_path: Path) -> None:
+    source, bundle, rejected = (tmp_path / name for name in ("source", "archive", "rejected"))
+    digest, _, attempts = _snapshot_run(source, legacy=False)
+    manifest = archive.archive_sealed_files(root=source, destination=bundle, runs={"r1": digest})
+    item = {
+        "source_id": 1,
+        "source_kind": "news",
+        "source_url": "https://news.example.test/feed",
+        "used_excerpt": True,
+        "ai_epoch": 1,
+        "excerpt_epoch": 1,
+    }
+    sidecar = json.dumps(_SIGNAL | {"items": [item]}).encode()
+    stem = SELECTED.replace("/CP-1/", "/CP-0/")
+    review_path = stem + ".review.json"
+    review = json.loads(attempts[review_path]) | {"signal_authority_sha256": sha(sidecar)}
+    changed = {
+        stem + ".signal_authority.json": sidecar,
+        review_path: json.dumps(review).encode(),
+    }
+
+    populate(source, changed)
+    with pytest.raises(archive.SealedArchiveError, match="Invalid run signal authority"):
+        archive.archive_sealed_files(root=source, destination=rejected, runs={"r1": digest})
+    assert not rejected.exists()
+
+    populate(bundle, changed)
+    _relist_archive_files(bundle, manifest)
+    with pytest.raises(archive.SealedArchiveError, match="Invalid run signal authority"):
+        archive.verify_sealed_archive(bundle)
+
+
 def _change_completion_receipt(
     root: Path, original: str, completion: dict[str, object], fault: str
 ) -> None:
@@ -300,6 +332,9 @@ def _change_completion_receipt(
         changed.update(delivery_id="completed", report_sha256=pins["report.html"])
     elif fault == "missing-id":
         changed["delivery_id"] = "not-archived"
+    elif fault == "id-only":
+        changed["delivery_id"] = "completed"
+        changed.pop("delivery_sha256")
     else:
         changed.pop("delivery_sha256")
         changed["report_sha256"] = pins["report.html"]
@@ -320,6 +355,7 @@ def _change_completion_receipt(
         ("conflicting-id", "different receipt"),
         ("conflicting-report-pin", "different receipt"),
         ("missing-id", "completion delivery ID"),
+        ("id-only", "must name a delivery or report digest"),
         ("legacy-signal", "Invalid run signal authority"),
     ],
 )
@@ -339,6 +375,30 @@ def test_archive_and_verify_refuse_wrong_selected_receipt(
     _relist_archive_files(bundle, manifest)
     with pytest.raises(archive.SealedArchiveError, match=reason):
         archive.verify_sealed_archive(bundle)
+
+
+def test_archive_checks_named_delivery_when_report_digest_is_shared(tmp_path: Path) -> None:
+    source, bundle = tmp_path / "source", tmp_path / "archive"
+    digest, original, completion = _completed_run(source)
+    report = b"<title>Shared report</title>"
+    for delivery_id, handoff in (("alternate", b"other handoff"), ("completed", b"md")):
+        delivery = f"{RUN}/deliveries/{delivery_id}"
+        outputs = {"CP-1.md": handoff, "view.json": b'{"mode": "analysis"}', "report.html": report}
+        pins = {name: sha(raw) for name, raw in outputs.items()}
+        receipt = json.dumps({"files": pins, **_SIGNAL_SEAL}).encode()
+        populate(
+            source,
+            {f"{delivery}/{name}": raw for name, raw in outputs.items()}
+            | {f"{delivery}/delivery.json": receipt},
+        )
+    completion.pop("delivery_sha256")
+    completion.update(delivery_id="completed", report_sha256=sha(report))
+    name, raw = _completion_file(completion)
+    (source / RUN / original).unlink()
+    (source / RUN / name).write_bytes(raw)
+
+    manifest = archive.archive_sealed_files(root=source, destination=bundle, runs={"r1": digest})
+    assert archive.verify_sealed_archive(bundle) == manifest
 
 
 def test_archive_reopens_selected_legacy_receipt(tmp_path: Path) -> None:

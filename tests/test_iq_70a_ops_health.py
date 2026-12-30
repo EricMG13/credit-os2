@@ -310,3 +310,25 @@ def test_edition_grant_and_health_require_live_authority(stores: Paths) -> None:
         assert denied(AUTH)
     outcome = ("unhealthy", {HOST}, ["authority_unreconciled"])
     assert all(_outcome(health(stores, authority=auth)) == outcome for auth in invalid)
+
+
+@pytest.mark.parametrize(
+    ("issuer", "access_closed"),
+    [
+        ("vendor:Acme", True),
+        ("id:vendor:Acme", True),
+        ("ID:vendor:Acme", True),
+        ("vendor:acme", False),
+    ],
+)
+def test_edition_grant_checks_exact_issuer_revocation(
+    stores: Paths, issuer: str, access_closed: bool
+) -> None:
+    sql = "INSERT INTO deal_entitlements VALUES ('vendor:acme',1,'private_read',NULL,'')"
+    _sql(stores[HOST], sql)
+    authority = replace(AUTH, revoked_grants=frozenset({(1, "vendor:Acme")}))
+    with closing(sqlite3.connect(stores[HOST])) as db:
+        result = ops_health.check_edition_grant(
+            db, authority, actor_id=1, issuer_id=issuer, revision_id="rev-1", mnpi_label="private"
+        )
+    assert result.access_closed is access_closed

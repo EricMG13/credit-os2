@@ -159,6 +159,41 @@ def test_restore_revokes_signal_ai_entitlement(stores: Paths, tmp_path: Path) ->
     assert dict(ae8._rows(restored, meta)) == expected
 
 
+def test_reconcile_prunes_only_excerpt_derived_signal_links(stores: Paths) -> None:
+    signal = stores["signal.db"]
+    _sql(
+        signal,
+        """INSERT INTO sources (id,name,kind,url,state,proposed_by,created_at,
+                                shared_excerpt_permitted,ai_permitted)
+               VALUES (1,'News','news','https://news.example.test','approved','owner','',1,1),
+                      (2,'Filings','filing','https://sec.example.test','approved','owner','',1,0);
+           INSERT INTO stories (id,source_id,title,link,link_key,title_key,
+                                published_at,fetched_at,summary)
+               VALUES (1,1,'Debt markets','','1','debt markets','','','Acme Energy refinances'),
+                      (2,1,'Acme Energy refinances','','2','acme energy','','','Details'),
+                      (3,2,'Form 8-K','','3','form 8-k','','','Acme Energy refinances');
+           INSERT INTO topics (id,name,keywords,kinds,created_by,created_at)
+               VALUES (1,'Refinancing','["refinances"]','["news"]','owner','');
+           INSERT INTO issuers (id,name,aliases,source_id,created_by,created_at)
+               VALUES (1,'Acme Energy','[]',2,'owner','');
+           INSERT INTO topic_stories VALUES (1,1), (1,2);
+           INSERT INTO issuer_stories VALUES (1,1), (1,2), (1,3);""",
+    )
+
+    reconciler.reconcile(stores, replace(AUTH, revoked_signal_sources=frozenset({"1", "2"})))
+
+    assert ae8._rows(signal, "SELECT id,summary FROM stories ORDER BY id") == [
+        (1, ""),
+        (2, ""),
+        (3, ""),
+    ]
+    assert ae8._rows(signal, "SELECT topic_id,story_id FROM topic_stories") == [(1, 2)]
+    assert ae8._rows(signal, "SELECT issuer_id,story_id FROM issuer_stories ORDER BY story_id") == [
+        (1, 2),
+        (1, 3),
+    ]
+
+
 def _assert_public_edition(iq_path: Path, host_path: Path, *, visible: bool) -> None:
     reader = notes.PublicationReader(23, ())
     with closing(connect(iq_path)) as iq, closing(connect(host_path)) as host:

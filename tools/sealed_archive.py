@@ -21,6 +21,7 @@ from typing import Any, BinaryIO
 from deploy_workflow.handoff_contract import LegacySignalOrigin, SignalAuthorityRevoked
 from deploy_workflow.library_index import REPORT_KIND
 from deploy_workflow.owners.cpos_history import (
+    _handoff_attempt_authority,
     _receipt_signal_authority,
     _selected_handoff_authority,
     requests_signal_authority,
@@ -187,12 +188,22 @@ def _completed_receipt(
     relative = f"{folder}/deliveries/{delivery_id}"
     if relative not in receipts:
         raise SealedArchiveError("No archived delivery matches the completion delivery ID.")
-    for field, by_receipt in (("delivery_sha256", True), ("report_sha256", False)):
-        if field in completion:
-            stated = _digest(completion[field])
-            match, _ = _receipt_by_digest(receipts, stated, by_receipt=by_receipt)
-            _require(match == relative, "Completion delivery ID names a different receipt.")
-    return relative, receipts[relative]
+    receipt_sha, pins = receipts[relative]
+    checked = False
+    if "delivery_sha256" in completion:
+        _require(
+            receipt_sha == _digest(completion["delivery_sha256"]),
+            "Completion delivery ID names a different receipt.",
+        )
+        checked = True
+    if "report_sha256" in completion:
+        _require(
+            pins.get("report.html") == _digest(completion["report_sha256"]),
+            "Completion delivery ID names a different receipt.",
+        )
+        checked = True
+    _require(checked, "Completion must name a delivery or report digest.")
+    return relative, (receipt_sha, pins)
 
 
 def _check_completion_handoffs(
@@ -231,11 +242,12 @@ def _legacy_origins(
 
 
 def _verify_completion_signal(
-    folder: Path, digest: str, seal: Mapping[str, object], receipt: _Record
+    folder: Path, digest: str, seal: Mapping[str, object], receipt: _Record, extra: _Record
 ) -> None:
     try:
         sealed = "signal_authority" in seal or "signal_authority_schema" in seal
         manifest_set = _receipt_signal_authority(seal, "delivery manifest")
+        manifest_items = set(manifest_set.items)
         receipt_set = _receipt_signal_authority(receipt, _RECEIPT)
         _require(not sealed or receipt_set == manifest_set, "Invalid run signal authority.")
 
@@ -243,18 +255,27 @@ def _verify_completion_signal(
         handoffs = _object(seal.get("handoffs"))
         if origins.keys() <= handoffs.keys():
             run_signal_authority(folder, manifest_sha=digest)
-            return
+        else:
+            # Snapshot-only legacy attempts were pinned above. The history reader expects only
+            # delivered origins when it checks the selected handoffs.
+            _, requests_sealed = requests_signal_authority(folder)
+            _require(sealed or not requests_sealed, "Invalid run signal authority.")
+            delivered = {module: origin for module, origin in origins.items() if module in handoffs}
+            delivered_seal = dict(seal) | {"legacy_signal_origins": delivered}
+            admitted = _selected_handoff_authority(folder, delivered_seal, sealed)
+            _require(set(admitted.items).issubset(manifest_items), "Invalid run signal authority.")
+            manifest_set.union(receipt_set).union(admitted)
 
-        # Snapshot-only legacy attempts were pinned above. The history reader expects only
-        # delivered origins when it checks the selected handoffs.
-        _, requests_sealed = requests_signal_authority(folder)
-        _require(sealed or not requests_sealed, "Invalid run signal authority.")
-        delivered = {module: origin for module, origin in origins.items() if module in handoffs}
-        delivered_seal = dict(seal) | {"legacy_signal_origins": delivered}
-        admitted = _selected_handoff_authority(folder, delivered_seal, sealed)
-        _require(set(admitted.items).issubset(manifest_set.items), "Invalid run signal authority.")
-        # Union also verifies that the Signal store identities agree.
-        manifest_set.union(receipt_set).union(admitted)
+        for module, path in extra.items():
+            if module in origins:
+                continue
+            attempt_set = _handoff_attempt_authority(folder, module, {"path": path}, sealed)
+            _require(
+                not sealed or set(attempt_set.items).issubset(manifest_items),
+                "Invalid run signal authority.",
+            )
+            # Union verifies that the Signal store identities agree.
+            manifest_set.union(attempt_set)
     except (SignalAuthorityRevoked, ValueError) as error:
         raise SealedArchiveError("Invalid run signal authority.") from error
 
@@ -450,7 +471,7 @@ class _Inventory:
         _json(staged / relative / "view.json", _digest(pins.get("view.json")))
         if current:
             receipt = _json(staged / relative / _RECEIPT, receipt_sha)
-            _verify_completion_signal(staged / folder, digest, seal, receipt)
+            _verify_completion_signal(staged / folder, digest, seal, receipt, extra)
 
     def _portfolio(self, run_id: str) -> dict[str, Any]:
         folder, start = Path(_PORTFOLIOS, run_id), len(self.files)

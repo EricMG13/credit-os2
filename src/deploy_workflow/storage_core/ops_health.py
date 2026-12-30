@@ -194,7 +194,14 @@ def check_edition_grant(
             if type(actor) is not int or actor <= 0 or not issuer or issuer != issuer.strip():
                 return closed
             key = issuer_grant_key(issuer)
-            if actor in authority.disabled_accounts or key in authority.revoked_issuers(actor):
+            revoked = authority.revoked_issuers(actor)
+            raw = issuer[3:] if issuer[:3].casefold() == "id:" else issuer
+            if (
+                actor in authority.disabled_accounts
+                or key in revoked
+                or issuer in revoked
+                or raw in revoked
+            ):
                 return closed
             label = target["mnpi_label"]
             allowed = label == "public"
