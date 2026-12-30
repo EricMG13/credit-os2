@@ -19,7 +19,7 @@
   {"id": "MRS", "globs": ["src/deploy_workflow/model/**", "src/deploy_workflow/research/**", "src/deploy_workflow/tools/**", "src/deploy_workflow/prompts/**"]},
   {"id": "DLV1", "globs": ["src/deploy_workflow/credit_snapshot*.py", "src/deploy_workflow/rv_*.py", "src/deploy_workflow/portfolio_*.py", "src/deploy_workflow/market_*.py", "src/deploy_workflow/reference_*.py", "src/deploy_workflow/sector_*.py", "src/deploy_workflow/bics_*.py", "src/deploy_workflow/openfigi*.py", "src/deploy_workflow/recommendation*.py"]},
   {"id": "DLV2", "globs": ["src/deploy_workflow/earnings*.py", "src/deploy_workflow/financial_*.py", "src/deploy_workflow/statement_*.py", "src/deploy_workflow/owner_workflow*.py", "src/deploy_workflow/workflow*.py", "src/deploy_workflow/host*.py", "src/deploy_workflow/derived*.py", "src/deploy_workflow/calc_checks*.py", "src/deploy_workflow/cp2_scorecard*.py", "src/deploy_workflow/liquidity*.py", "src/deploy_workflow/restructuring*.py", "src/deploy_workflow/trailing*.py", "src/deploy_workflow/inline_xbrl*.py", "src/deploy_workflow/run_inputs*.py", "src/deploy_workflow/run_events*.py"]},
-  {"id": "DLV3", "role": "remainder", "globs": ["src/deploy_workflow/**", "apps/**"]},
+  {"id": "DLV3", "role": "remainder", "globs": ["src/deploy_workflow/**", "src/n1_rollback_reader.py", "apps/**"]},
   {"id": "ENG1", "globs": ["src/deploy_vii/inputs/**", "src/deploy_vii/bindings/**", "src/deploy_vii/live/**", "src/deploy_vii/model/**", "src/deploy_vii/methods/**", "src/deploy_vii/assets/**"]},
   {"id": "ENG2", "globs": ["src/deploy_vii/cp*.py"]},
   {"id": "ENG3", "role": "remainder", "globs": ["src/deploy_vii/**"]},

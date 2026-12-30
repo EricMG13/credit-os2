@@ -44,6 +44,8 @@ from deploy_vii.model._cells import no_negative_zero
 from deploy_vii.registry import modules
 from deploy_vii.report_view import FactCoord, ReportView, build, pathways
 from deploy_workflow.handoff_contract import HEADINGS, LegacySignalOrigin
+from deploy_workflow.model.redact import KEY_PATTERN, Redactor, home_paths
+from deploy_workflow.prose_checks import redact_diagnostic_text
 from deploy_workflow.run_scopes import PUBLIC_S1A_MODULES
 
 __all__ = ["HEADINGS"]
@@ -376,7 +378,7 @@ def section(
     return [(i + 1, lines[i]) for i in range(start + 1, end)]
 
 
-TABLE_ROW = re.compile(r" {0,3}(\|.*?)\s*")
+TABLE_ROW = re.compile(r" {0,3}(\|.*)")
 # Excel-illegal whitespace is retained for the writer's localized gap when the caller opts in.
 _CELL_PADDING = re.compile(r"\A[^\S\x0b\x0c\x1c-\x1f]+|[^\S\x0b\x0c\x1c-\x1f]+\Z")
 
@@ -384,8 +386,11 @@ _CELL_PADDING = re.compile(r"\A[^\S\x0b\x0c\x1c-\x1f]+|[^\S\x0b\x0c\x1c-\x1f]+\Z
 def table_row(text: str) -> str | None:
     """The row text of a line that starts with '|' after at most three spaces (four is code),
     without trailing whitespace; None for any other line."""
-    found = TABLE_ROW.fullmatch(text)
+    found = TABLE_ROW.fullmatch(text.rstrip())
     return None if found is None else found[1]
+
+
+_CELL_SEPARATOR = re.compile(r"(?<!\\)\|")
 
 
 def table_cells(line: int, text: str, *, preserve_controls: bool = False) -> list[str]:
@@ -394,11 +399,91 @@ def table_cells(line: int, text: str, *, preserve_controls: bool = False) -> lis
         raise ValueError(f"Markdown table rows require both boundary pipes: line {line}")
     return [
         (_CELL_PADDING.sub("", cell) if preserve_controls else cell.strip()).replace(r"\|", "|")
-        for cell in re.split(r"(?<!\\)\|", text[1:-1])
+        for cell in _CELL_SEPARATOR.split(text[1:-1])
     ]
 
 
-def header_fault(head_line: int, head_text: str, headers: list[str], separator: list[str]) -> str:
+_ESCAPES = {
+    **{i: f"\\x{i:02x}" for i in (*range(32), *range(127, 160))},
+    **str.maketrans(
+        {
+            "\\": r"\\",
+            '"': '\\"',
+            "\n": r"\n",
+            "\r": r"\r",
+            "\t": r"\t",
+            "\u2028": r"\u2028",
+            "\u2029": r"\u2029",
+        }
+    ),
+}
+
+
+def _preview(text: str, limit: int = 80, *, reverse: bool = False) -> str:
+    """Clip from the far end, counting whole escaped characters and the ellipsis."""
+    parts: list[str] = []
+    size = 0
+    for char in reversed(text) if reverse else text:
+        escaped = char.translate(_ESCAPES)
+        if size + len(escaped) > limit:
+            while size > limit - 3:
+                size -= len(parts.pop())
+            parts.append("...")
+            break
+        parts.append(escaped)
+        size += len(escaped)
+    return "".join(reversed(parts) if reverse else parts)
+
+
+_REDACTOR = Redactor()
+
+
+def _final_redaction(text: str) -> str:
+    return _REDACTOR.text(home_paths(text))
+
+
+def _redact_row(text: str) -> str:
+    return redact_diagnostic_text(text, KEY_PATTERN, final_pass=_final_redaction)
+
+
+def _boundary_index(text: str, expected: int, actual: int) -> int:
+    if actual > expected and expected:
+        for number, match in enumerate(_CELL_SEPARATOR.finditer(text[1:-1]), 1):
+            if number == expected:
+                return match.start() + 1
+    return len(text) - 1
+
+
+def _physical_column(line: str, index: int) -> int:
+    """Map a visible offset past the same inline comments removed by _strip_inline."""
+    for match in CODE_OR_COMMENT.finditer(line):
+        if match.start() > index:
+            break
+        if match[0].startswith("<!--"):
+            index += match.end() - match.start()
+    return index + 1
+
+
+def _boundary(text: str, expected: int, actual: int, physical: str | None = None) -> str:
+    stripped = text.lstrip(" ")
+    leading = len(text) - len(stripped)
+    offset = leading + _boundary_index(stripped, expected, actual)
+    col = offset + 1 if physical is None else _physical_column(physical, offset)
+    text = _redact_row(stripped)
+    index = _boundary_index(text, expected, actual)
+    left_limit = 41 if index < len(text) - 1 else 79
+    left = _preview(text[max(0, index - left_limit - 1) : index], left_limit, reverse=True)
+    right = _preview(text[index + 1 : index + 81], 79 - len(left))
+    return f' at col {col} ("{left}|{right}")'
+
+
+def header_fault(
+    head_line: int,
+    head_text: str,
+    headers: list[str],
+    separator: list[str],
+    sep_text: str | tuple[str, str] | None = None,
+) -> str:
     """The refusal for a header and separator row that do not make a table; "" when they do."""
     dashes = all(re.fullmatch(r":?-{3,}:?", c) for c in separator)
     if len(headers) >= 2 and len(separator) == len(headers) and dashes:
@@ -408,17 +493,35 @@ def header_fault(head_line: int, head_text: str, headers: list[str], separator: 
         if dashes or len(separator) != len(headers)
         else "the second row is not made of --- cells"
     )
-    return f'Invalid Markdown table header at line {head_line}: {fault} ("{head_text[:80]}")'
+    preview = _preview(_redact_row(head_text))
+    message = f'Invalid Markdown table header at line {head_line}: {fault} ("{preview}")'
+    if len(headers) != len(separator) and sep_text is not None:
+        visible, physical = sep_text if isinstance(sep_text, tuple) else (sep_text, None)
+        return (
+            message
+            + " in the separator row"
+            + _boundary(visible, len(headers), len(separator), physical)
+        )
+    if sep_text is None and 0 < len(separator) < len(headers):
+        return message + _boundary(head_text, len(separator), len(headers))
+    return message
 
 
-def row_fault(line: int, values: list[str], headers: list[str]) -> str:
+def row_fault(
+    line: int,
+    values: list[str],
+    headers: list[str],
+    raw: str | None = None,
+    physical: str | None = None,
+) -> str:
     """The refusal for a body row whose cell count differs from its header; "" when it fits."""
     if len(values) == len(headers):
         return ""
-    return (
+    message = (
         f"Markdown table row does not match its header at line {line}: "
         f"the row has {len(values)} cells and the header has {len(headers)}"
     )
+    return message if raw is None else message + _boundary(raw, len(headers), len(values), physical)
 
 
 def table(
@@ -429,7 +532,7 @@ def table(
     for line, line_text in rows:
         text = table_row(line_text)
         if text is not None:
-            selected.append((line, text))
+            selected.append((line, line_text.rstrip()))
         elif selected:
             break
 
@@ -437,16 +540,18 @@ def table(
         where = f": the table starts at line {selected[0][0]}" if selected else ""
         raise ValueError(f"Expected a populated Markdown table{where}")
     head_line, head_text = selected[0]
+    head_text = head_text.lstrip(" ")
     headers = table_cells(head_line, head_text)
-    separator = table_cells(*selected[1])
-    if fault := header_fault(head_line, head_text, headers, separator):
+    separator = table_cells(selected[1][0], selected[1][1].lstrip(" "))
+    if fault := header_fault(head_line, head_text, headers, separator, selected[1][1]):
         raise ValueError(fault)
+    body = [(line, text.lstrip(" ")) for line, text in selected[2:]]
     result = [
         (line, raw, table_cells(line, raw, preserve_controls=preserve_controls))
-        for line, raw in selected[2:]
+        for line, raw in body
     ]
-    for line, _, values in result:
-        if fault := row_fault(line, values, headers):
+    for (_, physical), (line, _, values) in zip(selected[2:], result, strict=True):
+        if fault := row_fault(line, values, headers, physical):
             raise ValueError(fault)
         if not values[0]:
             raise ValueError(
@@ -464,8 +569,9 @@ def table_faults(text: str) -> tuple[str, ...]:
     this scans the whole text so one review can name them all. A table inside a fenced code
     block or an HTML comment is not one, and a run of fewer than two pipe lines is not a table.
     Nothing is repaired. An unclosed HTML comment gives no faults here: the adapter refuses it."""
+    physical = physical_lines(text)
     try:
-        lines = hide_fenced(hide_comments(physical_lines(text), "handoff"))
+        lines = hide_fenced(hide_comments(physical, "handoff"))
     except ValueError:
         return ()
     faults: list[str] = []
@@ -473,10 +579,10 @@ def table_faults(text: str) -> tuple[str, ...]:
     for number, line in enumerate([*lines, ""], 1):
         row = table_row(line)
         if row is not None:
-            group.append((number, row))
+            group.append((number, line.rstrip()))
             continue
         if len(group) >= 2:
-            faults += _group_faults(group)
+            faults += _group_faults(group, physical)
         group = []
     return tuple(faults)
 
@@ -490,10 +596,10 @@ BLANK_SPLITS = (
 
 
 def _separator_like(row: str) -> bool:
-    return _SEPARATOR_LIKE.fullmatch(row) is not None
+    return _SEPARATOR_LIKE.fullmatch(row.lstrip(" ")) is not None
 
 
-def _group_faults(group: list[tuple[int, str]]) -> list[str]:
+def _group_faults(group: list[tuple[int, str]], physical: list[str]) -> list[str]:
     """The faults of one run of pipe lines, in line order: its header and separator, then each
     body row. A run whose second line is not separator-like and that has a line without its
     closing pipe is prose (`|x| rose`), not a table: no fault. A header whose second line is
@@ -504,29 +610,34 @@ def _group_faults(group: list[tuple[int, str]]) -> list[str]:
         group = group[
             next((k - 1 for k in range(2, len(group)) if _separator_like(group[k][1])), 0) :
         ]
-    if _SEPARATOR_LIKE.fullmatch(group[1][1]) is None and not all(
-        row.endswith("|") for _, row in group
-    ):
+    if not _separator_like(group[1][1]) and not all(row.endswith("|") for _, row in group):
         return []
     cells: list[list[str] | None] = []
     faults: list[tuple[int, str]] = []
     for line, row in group:
         try:
-            cells.append(table_cells(line, row))
+            cells.append(table_cells(line, row.lstrip(" ")))
         except ValueError as error:
             cells.append(None)
             faults.append((line, str(error)))
     headers, separator = cells[0], cells[1]
     if headers is None or separator is None:
         return [fault for _, fault in faults]
-    if fault := header_fault(group[0][0], group[0][1], headers, separator):
+    if fault := header_fault(
+        group[0][0],
+        group[0][1].lstrip(" "),
+        headers,
+        separator,
+        (group[1][1], physical[group[1][0] - 1]),
+    ):
         split = "not made of ---" in fault and not _separator_like(group[1][1])
         hint = BLANK_SPLITS if split else ""
         faults.append((group[0][0], fault + hint))
     faults += [
         (line, fault)
-        for (line, _), values in zip(group[2:], cells[2:], strict=True)
-        if values is not None and (fault := row_fault(line, values, headers))
+        for (line, raw), values in zip(group[2:], cells[2:], strict=True)
+        if values is not None
+        and (fault := row_fault(line, values, headers, raw, physical[line - 1]))
     ]
     return [fault for _, fault in sorted(faults, key=lambda item: item[0])]
 

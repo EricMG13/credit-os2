@@ -1018,7 +1018,8 @@ def test_instruction_budget_unaffected_without_rv_workbook(tmp_path: Path):
     # 2026-12-24 (D1620, CP-2G separate cash tax and working capital): +1,805 characters and
     # +1,805 bytes (ASCII text, counted with len() on TAX_WC_RULE): 1,708,878 characters,
     # 1,714,802 bytes.
-    assert total <= 1_714_802
+    # 2026-12-30 main merge (Slice 3 + Slice 6 on D1620): 1,714,802 to 1,719,812 bytes (+5,010).
+    assert total <= 1_719_812
 
 
 def test_cpos_launch_main_passes_refresh_rv_only_when_live(

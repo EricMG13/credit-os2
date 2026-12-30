@@ -28,7 +28,7 @@ def test_windows_cleanup_removes_home_and_empty_digest(tmp_path: Path) -> None:
     home.mkdir(parents=True)
     (home / "session.json").write_text("{}", encoding="utf-8")
 
-    ai_call._remove_windows(base, [home])
+    ai_call._remove_one_by_path(base, home)
 
     assert not home.exists()
     assert not digest.exists()
@@ -53,7 +53,7 @@ def test_windows_cleanup_refuses_directory_symlinks(tmp_path: Path, level: int) 
             pytest.skip("Windows runner does not have permission to create symlinks")
         raise
 
-    ai_call._remove_windows(base, [home])
+    ai_call._remove_one_by_path(base, home)
 
     assert link.is_symlink()
     assert kept.read_text(encoding="utf-8") == "keep me"

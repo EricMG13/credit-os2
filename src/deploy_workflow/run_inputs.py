@@ -2,9 +2,9 @@
 
 ``check_arguments`` performs every check of the ``run_pathway`` call shape before anything is
 written; ``stage_sources`` then writes the bytes that were read and hashed into ``run_dir/sources``
-and builds the pack from that one root. Nothing here reads the environment or the network, and no
-check is skipped on failure: each refusal is a named ``RunInputError`` subclass with a stable
-``code``. A crashed run leaves a run directory without ``run.json``.
+and builds the pack from that one root. PDF extraction uses the launching environment's OCR
+selection. Input refusals use named ``RunInputError`` subclasses with stable codes.
+A crashed run leaves a run directory without ``run.json``.
 """
 
 import hashlib
@@ -30,6 +30,7 @@ from deploy_vii.preparation import (
     prepare,
     prepare_source,
 )
+from deploy_vii.runtime.ocr_environment import OcrOptions, configured_ocr_options
 from deploy_workflow.context import CONTEXT_SOURCE_ID, RunContext, load_context, preparation_request
 from deploy_workflow.html_text import convert_html
 from deploy_workflow.model.adapter import (
@@ -263,8 +264,11 @@ def _check_cap(cap_usd: Decimal) -> None:
 
 
 def _require_ready(request: SourceRequest, data: bytes) -> None:
-    """``prepare_source`` does no I/O: refuse a source the pack would call unusable now."""
-    prepared = prepare_source(request, data)
+    """Refuse a source the pack would call unusable now."""
+    options: OcrOptions = {}
+    if request.media_type == "application/pdf":
+        options = configured_ocr_options()
+    prepared = prepare_source(request, data, **options)
     if prepared.status != "ready":
         raise SourceUnreadable(f"source {request.source_id!r}: {prepared.limitation}")
 
@@ -546,8 +550,9 @@ def _write_new(directory: Path, filename: str, data: bytes) -> None:
 
 def stage_sources(checked: CheckedRun, run_dir: Path) -> None:
     """Create ``run_dir``, stage the bytes that were hashed (never a second read) under
-    ``sources/`` and build the pack from that single root into ``pack.unverified``, renamed to ``pack`` only after
-    every pack hash equals the staged hash (a fault leaves no ``pack``)."""
+    ``sources/`` and build the pack from that single root into ``pack.unverified``, renamed to
+    ``pack`` only after every pack hash equals the staged hash (a fault leaves no ``pack``)."""
+    options = configured_ocr_options()
     try:
         os.mkdir(run_dir, 0o700)  # private: pack/originals and pack.json are written under it
     except FileExistsError:
@@ -575,7 +580,7 @@ def stage_sources(checked: CheckedRun, run_dir: Path) -> None:
     for staged in checked.files:
         _write_new(sources, staged.filename, staged.data)
     unverified = run_dir / "pack.unverified"
-    pack: PreparedPack = prepare(checked.request, sources, unverified)
+    pack: PreparedPack = prepare(checked.request, sources, unverified, **options)
     by_id = {source.source_id: source for source in pack.sources}
     for staged in checked.files:
         found = by_id.get(staged.source_id)

@@ -189,6 +189,7 @@ LIFTING = {
     "2026-11-25-signal-ai-pass.md": frozenset({"copilot-luna-xhigh"}),
     "2026-11-25-tdg-all-modules-copilot-sol.md": _COPILOT_SOL_MEDIUM | {"test-assume-distress"},
     "2026-12-18-iq-live-provider-pause.md": _IQ_MODELS,
+    "2026-12-25-signal-ai-pass.md": frozenset({"copilot-luna-xhigh"}),
 }
 RULINGS = REPO / "docs" / "rulings"
 

@@ -9,13 +9,16 @@ import logging
 import os
 import re
 import secrets
+import socket
 import sqlite3
 import sys
 import threading
 from collections.abc import Iterator, Mapping
 from contextlib import ExitStack, closing, contextmanager, nullcontext
+from dataclasses import replace
 from datetime import UTC, datetime
 from functools import partial
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from typing import Any, Literal, NamedTuple, Unpack
 from urllib.parse import SplitResult, parse_qs, unquote, urlsplit
@@ -109,6 +112,7 @@ from . import (
     routes_admin_users,
     routes_apps,
     routes_data_sources,
+    runtime_diagnostics,
     screens,
     signal_host,
     sources,
@@ -565,6 +569,24 @@ class _AppRoutes(NamedTuple):
     publication_config: PublicationConfig = PublicationConfig("", "unconfigured")
 
 
+def _diagnostics_request(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> None:
+    if url.path != runtime_diagnostics.PATH:
+        return
+    account = handler.account
+    authorized = (
+        not routes.preview
+        and handler.accounts is not None
+        and account is not None
+        and not account.disabled
+        and account.profile_type == "admin"
+        and (handler.local_user_id is not None or handler.auth_routes is not None)
+    )
+    snapshot = None
+    if authorized and handler.command == "GET":
+        snapshot = getattr(handler.server, "runtime_diagnostics", None)
+    raise runtime_diagnostics.reply(handler.command, authorized=authorized, snapshot=snapshot)
+
+
 _PAGE_HEADERS = {
     "Content-Type": "text/html; charset=utf-8",
     "Content-Security-Policy": "frame-ancestors 'none'",
@@ -1007,6 +1029,7 @@ def _app_get(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> N
     _snapshot_get(handler, url, routes)
     _scenario_request(handler, url, routes)
     _admin_api_request(handler, url, routes)
+    _diagnostics_request(handler, url, routes)
     _watchlists_request(handler, url, routes)
     _iq_1b_request(handler, url, routes)
     _iq_chat_v2_request(handler, url, routes)
@@ -1178,6 +1201,7 @@ def _handler(
             _admin_api_request(self, url, routes)
             _snapshot_post(self, url, routes)
             _scenario_request(self, url, routes)
+            _diagnostics_request(self, url, routes)
             _watchlists_request(self, url, routes)
             _iq_1b_request(self, url, routes)
             _iq_chat_v2_request(self, url, routes)
@@ -1197,6 +1221,7 @@ def _handler(
         def _delete(self, url: SplitResult) -> None:
             _admin_api_request(self, url, routes)
             _scenario_request(self, url, routes)
+            _diagnostics_request(self, url, routes)
             _watchlists_request(self, url, routes)
             _iq_1b_request(self, url, routes)
             _iq_chat_v2_request(self, url, routes)
@@ -1238,7 +1263,43 @@ class Server(service._Server):
     market_desk: market.Desk | None = None
     coverage_v2: CoverageService | None = None
     accounts: Path | None = None
+    runtime_diagnostics: runtime_diagnostics.Snapshot | None = None
     unnamed_local_user: str | None = None  # the local user's name when it yields no analyst name
+
+    def __init__(
+        self,
+        address: tuple[str, int],
+        handler: type[BaseHTTPRequestHandler],
+        listener: socket.socket | None = None,
+    ) -> None:
+        self._listener = listener
+        super().__init__(address, handler)
+
+    def start_runtime_ocr(self, environment: Mapping[str, str]) -> None:
+        snapshot = self.runtime_diagnostics
+        if snapshot is None:
+            return
+
+        def probe() -> None:
+            ocr = runtime_diagnostics.observe_ocr(environment)
+            runtime = replace(snapshot.runtime, ocr=ocr)
+            self.runtime_diagnostics = replace(snapshot, runtime=runtime)
+
+        threading.Thread(target=probe, name="runtime-ocr", daemon=True).start()
+
+    def server_bind(self) -> None:
+        if self._listener is None:
+            super().server_bind()
+            return
+        self.socket.close()
+        self.socket = self._listener
+        if self.socket.family != socket.AF_INET:
+            raise ValueError("listener must be IPv4")
+        host, port = self.socket.getsockname()[:2]
+        if host != self.server_address[0] or self.server_address[1] not in (0, port):
+            raise ValueError("listener does not match the requested bind")
+        self.server_address, self.server_port = (host, port), port
+        self.server_name = socket.getfqdn(str(host))
 
 
 def _is_inside(folder: Path, root: Path) -> bool:
@@ -1267,8 +1328,8 @@ def _same_file(path: Path, root: Path) -> bool:
         return False
 
 
-def _accounts_folder(root: Path, accounts_dir: Path | None) -> Path | None:
-    """Resolve and open the selected account store, preserving its startup refusals."""
+def _check_accounts_folder(root: Path, accounts_dir: Path | None) -> Path | None:
+    """Resolve the selected account folder and check its location without opening a store."""
     if accounts_dir is None:
         return None
     if not accounts_dir.is_absolute():  # before resolving: the store's own refusal, first
@@ -1283,7 +1344,14 @@ def _accounts_folder(root: Path, accounts_dir: Path | None) -> Path | None:
     ):
         raise ValueError("the account store's folder must not be inside the shared folder")
     _reject_link(accounts_dir)
-    account_store.open_db(folder).close()
+    return folder
+
+
+def _accounts_folder(root: Path, accounts_dir: Path | None) -> Path | None:
+    """Resolve and open the selected account store, preserving its startup refusals."""
+    folder = _check_accounts_folder(root, accounts_dir)
+    if folder is not None:
+        account_store.open_db(folder).close()
     return folder
 
 
@@ -1373,9 +1441,10 @@ def _server_settings(
 def _apply_https_origin(server: Server, https_origin: str | None) -> None:
     if https_origin is None:
         return
-    host = urlsplit(https_origin).netloc
-    server.allowed_hosts = frozenset((host, f"{host}:443"))
-    server.advertised_port = 443
+    parsed = urlsplit(https_origin)
+    host, port = parsed.netloc, parsed.port
+    server.allowed_hosts = frozenset((host, f"{host}:443") if port is None else (host,))
+    server.advertised_port = 443 if port is None else port
     server.origin_scheme = "https"
 
 
@@ -1840,6 +1909,8 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
     iq_client_factory: iq_runtime.ClientFactory = iq_runtime.real_client,
     publication_config: PublicationConfig | None = None,
     _front_build: tuple[bytes, dict[str, Path]] | None = None,
+    listener: socket.socket | None = None,
+    runtime_snapshot: runtime_diagnostics.Snapshot | None = None,
 ) -> Iterator[Server]:
     """Hold the upstream scheduler for the lifetime of the React HTTP server.
 
@@ -1921,6 +1992,8 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
             read_only=read_only,
             sign_in=accounts is not None,
         )
+        if runtime_snapshot is not None and not preview:
+            page = page.replace(b"<head>", b'<head><meta name="credit-os-runtime" content="on">', 1)
         handler = _handler(
             _AppRoutes(
                 dist,
@@ -1954,9 +2027,10 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
         handler.accounts = accounts
         handler.local_user_id = local_account.id if local_account is not None else None
         handler.auth_routes = auth
-        with Server(("127.0.0.1", port), handler) as server:
+        with Server(("127.0.0.1", port), handler, listener) as server:
             _apply_https_origin(server, https_origin)
             server.scheduler, server.signal, server.accounts = scheduler, hosted, accounts
+            server.runtime_diagnostics = runtime_snapshot
             server.standing = standing_portfolios.Desk(
                 reference_fetch.Wiring(resolve=_offline_resolve) if synthetic else None
             )
@@ -2005,12 +2079,16 @@ def serve(  # noqa: PLR0913 - match the server options
     host_private_dir: Path | None = None,
     shared_catalog_dir: Path | None = None,
     local_user: str | None = None,
+    offline_start: bool = False,
+    listener: socket.socket | None = None,
+    runtime_snapshot: runtime_diagnostics.Snapshot | None = None,
 ) -> None:
     """Serve until interrupted: the HTTP server, the scheduler loop and, where Signal is hosted,
     its loop (started once the server is bound, stopped and joined on the way out). OSError
-    when Signal's store cannot be opened."""
+    when Signal's store cannot be opened. Offline startup recovers Signal without running its loop.
+    The caller owns the listener until the server adopts it, including refusals before adoption."""
     environment = os.environ if environ is None else environ
-    folder, _ = _server_settings(
+    folder, https_origin = _server_settings(
         environment, accounts_dir, local_user, preview=synthetic, sign_in=sign_in
     )
     front_build = None
@@ -2040,8 +2118,10 @@ def serve(  # noqa: PLR0913 - match the server options
             shared_catalog_dir=shared_catalog_dir,
             local_user=local_user,
             _front_build=front_build,
+            listener=listener,
+            runtime_snapshot=runtime_snapshot,
         ) as server,
-        signal_host.running(server.signal),
+        signal_host.running(server.signal, idle=offline_start),
     ):
         if not synthetic and server.accounts is None:
             print("sign-in is off", file=sys.stderr, flush=True)
@@ -2063,7 +2143,9 @@ def serve(  # noqa: PLR0913 - match the server options
         worker = threading.Thread(target=server.serve_forever)
         worker.start()
         try:
-            print(f"http://127.0.0.1:{server.server_address[1]}/", flush=True)
+            server.start_runtime_ocr(environment)
+            address = https_origin or f"http://127.0.0.1:{server.server_address[1]}"
+            print(f"{address}/", flush=True)
             service._loop(server.scheduler)
         finally:
             server.shutdown()

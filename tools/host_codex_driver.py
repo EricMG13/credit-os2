@@ -42,6 +42,7 @@ from deploy_workflow.library_index import (
     report_completion,
 )
 
+PAGE_INDEX_NAME = "PAGE_INDEX.json"
 PAGE_BYTES = 8192
 OUTPUT_BYTES = 9728
 VISIBLE_BYTES = 4096
@@ -497,16 +498,16 @@ def _requests(lines: list[str], directory: Path) -> list[Request]:
     return requests
 
 
-def _pages(data: bytes, _path: Path) -> Iterator[bytes]:
+def _pages(data: bytes, _path: Path, limit: int = PAGE_BYTES) -> Iterator[bytes]:
     page = bytearray()
     for line in data.splitlines(keepends=True):
-        if len(page) + len(line) > PAGE_BYTES:
+        if len(page) + len(line) > limit:
             if page:
                 yield bytes(page)
             page.clear()
         start = 0
-        while len(line) - start > PAGE_BYTES:
-            end = start + PAGE_BYTES
+        while len(line) - start > limit:
+            end = start + limit
             while end > start and (line[end] & 0xC0 == 0x80 or line[end - 1 : end + 1] == b"\r\n"):
                 end -= 1
             if end == start:
@@ -564,10 +565,162 @@ def _verified_pdf_extract(item: BundleInput, run: Path, request: Request) -> byt
         return None  # Optional derived text is unusable; bundle the admitted PDF itself.
 
 
+def make_bundle_directory(path: Path) -> None:
+    try:
+        path.mkdir()
+    except FileExistsError as error:
+        raise ValueError(f"bundle filename collision: {path}") from error
+
+
+def _write_new(path: Path, data: bytes, reserved: set[Path] | None = None) -> None:
+    if reserved is not None and path in reserved:
+        raise ValueError(f"bundle filename collision: {path}")
+    try:
+        with path.open("xb") as stream:
+            stream.write(data)
+    except FileExistsError as error:
+        raise ValueError(f"bundle filename collision: {path}") from error
+
+
+def _pageable(data: bytes) -> bool:
+    if len(data) <= PAGE_BYTES or data.startswith(b"%PDF") or b"\0" in data:
+        return False
+    try:
+        data.decode("utf-8")
+    except UnicodeDecodeError:
+        return False
+    return True
+
+
+def _page_metadata(root: Path, local: Path, data: bytes, reserved: set[Path]) -> dict[str, Any]:
+    # A near-limit request may need paging to make room for the index pointer.
+    chunks = list(_pages(data, local, min(PAGE_BYTES, len(data) - 1)))
+    width = max(2, len(str(len(chunks))))
+    pages = []
+    offset = 0
+    line = 1
+    continuation = False
+    for number, chunk in enumerate(chunks, 1):
+        target = local.with_name(f"{local.stem}.p{number:0{width}d}{local.suffix}")
+        _write_new(target, chunk, reserved)
+        breaks = len(re.findall(rb"\r\n|\r|\n", chunk))
+        ended = chunk.endswith((b"\n", b"\r"))
+        pages.append(
+            {
+                "path": target.relative_to(root).as_posix(),
+                "page": number,
+                "bytes": len(chunk),
+                "byte_start": offset,
+                "byte_end": offset + len(chunk),
+                "continuation": continuation,
+                "line_start": line,
+                "line_end": line + breaks - int(ended),
+            }
+        )
+        line += breaks
+        offset += len(chunk)
+        continuation = not ended
+    return {
+        "logical_path": local.relative_to(root).as_posix(),
+        "page_count": len(pages),
+        "total_bytes": len(data),
+        "sha256": hashlib.sha256(data).hexdigest(),
+        "pages": pages,
+    }
+
+
+def _compact_json(value: object) -> bytes:
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode()
+
+
+def _write_index(root: Path, files: list[dict[str, Any]], reserved: set[Path]) -> None:
+    files.sort(key=lambda entry: entry["logical_path"])
+    manifest = {
+        "version": 1,
+        "page_bytes": PAGE_BYTES,
+        "output_bytes": OUTPUT_BYTES,
+        "files": files,
+    }
+    data = json.dumps(manifest, ensure_ascii=False, indent=2).encode()
+    if len(data) > PAGE_BYTES:
+        data = _compact_json(manifest)
+    if len(data) > PAGE_BYTES:
+        # For large manifests, concatenate the numbered parts before parsing.
+        parts = list(_pages(data, root / PAGE_INDEX_NAME))
+        for number, chunk in enumerate(parts, 1):
+            _write_new(root / f"PAGE_INDEX.p{number:06}.json", chunk, reserved)
+        manifest.update(files=[], parts=len(parts), pattern="PAGE_INDEX.pNNNNNN.json")
+        data = _compact_json(manifest)
+    _write_new(root / PAGE_INDEX_NAME, data, reserved)
+
+
+@dataclass
+class PageIndex:
+    root: Path
+    files: list[dict[str, Any]] = field(default_factory=list)
+    reserved: set[Path] = field(default_factory=set)
+
+    def write(self, local: Path, data: bytes) -> list[tuple[Path, bool]]:
+        if local.exists():
+            raise ValueError(f"bundle filename collision: {local}")
+        self.reserved.add(local)
+        if not _pageable(data):
+            _write_new(local, data)
+            return [(local, False)]
+        entry = _page_metadata(self.root, local, data, self.reserved)
+        self.files.append(entry)
+        return [(self.root / page["path"], page["continuation"]) for page in entry["pages"]]
+
+    def finish(self, prompt: str) -> None:
+        local = self.root / "REQUEST.md"
+        data = prompt.encode()
+        pointer = b"\nSee PAGE_INDEX.json. Read each indexed page individually in order.\n"
+        if self.files and len(data) + len(pointer) <= PAGE_BYTES:
+            data += pointer
+        elif self.files and len(data) + len(b"\nPAGE_INDEX.json") <= PAGE_BYTES:
+            data += b"\nPAGE_INDEX.json"
+        elif self.files or len(data) > PAGE_BYTES:
+            entry = _page_metadata(self.root, local, data, self.reserved)
+            self.files.append(entry)
+            data = (
+                f"Read REQUEST.p*.md in order, one page at a time ({entry['page_count']} pages). "
+                "See PAGE_INDEX.json for the ordered paths.\n"
+            ).encode()
+        _write_new(local, data)
+        if self.files:
+            _write_index(self.root, self.files, self.reserved)
+
+
+@dataclass(frozen=True)
+class _IndexedFolder:
+    path: Path
+    index: PageIndex
+
+
+def build_truncated_retry_prompt(bundle: Path, base_prompt: str | None = None) -> str:
+    prompt = PROMPT if base_prompt is None else base_prompt
+    prompt += (
+        f"\nA previous read exceeded the {OUTPUT_BYTES}-byte output limit. "
+        f"Read individual pages of at most {PAGE_BYTES} bytes one at a time."
+    )
+    path = bundle / PAGE_INDEX_NAME
+    if not path.is_file():
+        return prompt
+    manifest = json.loads(path.read_bytes())
+    prompt += "\nSee PAGE_INDEX.json. Read these indexed pages individually in order:"
+    if "parts" in manifest:
+        names = [f"PAGE_INDEX.p{n:06}.json" for n in range(1, manifest["parts"] + 1)]
+        prompt += "\nRead these index parts separately and concatenate in order: "
+        prompt += ", ".join(names)
+        manifest = json.loads(b"".join((bundle / name).read_bytes() for name in names))
+    paths = [page["path"] for entry in manifest["files"] for page in entry["pages"]]
+    return prompt + "\n" + "\n".join(json.dumps(name, ensure_ascii=False) for name in paths)
+
+
 def _bundle_file(
     item: BundleInput,
     pinned: set[Path],
-    folder: Path,
+    folder: Path | _IndexedFolder,
     request: Request,
     sources_folder: Path | None = None,
 ) -> list[tuple[Path, bool]]:
@@ -578,26 +731,17 @@ def _bundle_file(
     data = _read_regular(path, item.label, single_link=item.label == "Previous answer")
     if item.digest and hashlib.sha256(data).hexdigest() != item.digest:
         raise ValueError(f"{item.label} digest changed: {item.path}")
-    folder.mkdir()
-    local = folder / item.path.name
+    if isinstance(folder, Path):
+        folder = _IndexedFolder(folder, PageIndex(folder))
+    make_bundle_directory(folder.path)
+    local = folder.path / item.path.name
     if item.label == "Source" and data.startswith(b"%PDF"):
         extract = _verified_pdf_extract(item, run, request)
         if extract is None:
-            local.write_bytes(data)
-            return [(local, False)]
+            return folder.index.write(local, data)
         data = extract
-        local = folder / f"{local.name}.jsonl"
-    if item.label not in {"Source", "Previous answer"} or len(data) <= PAGE_BYTES:
-        local.write_bytes(data)
-        return [(local, False)]
-    pages = []
-    continuation = False
-    for index, page in enumerate(_pages(data, item.path), 1):
-        target = local.with_name(f"{local.stem}.p{index:02}{local.suffix}")
-        target.write_bytes(page)
-        pages.append((target, continuation))
-        continuation = not page.endswith((b"\n", b"\r"))
-    return pages
+        local = folder.path / f"{local.name}.jsonl"
+    return folder.index.write(local, data)
 
 
 def _listed_input(request: Request, section: str, item: BundleInput) -> bool:
@@ -730,10 +874,17 @@ def _build_bundle(
     lines = [f"Answer needed: {request.module}, attempt {request.attempt}"]
     previous = request.previous_answer
     inputs = request.inputs if previous is None else [*request.inputs, previous]
+    reserved = {bundle / f"input-{n}" for n in range(1, len(inputs) + 1)}
+    reserved.update(bundle / f"input-{n}" / item.path.name for n, item in enumerate(inputs, 1))
+    manifest = PageIndex(bundle, reserved=reserved)
     for index, item in enumerate(inputs, 1):
-        pages = _bundle_file(item, pinned, bundle / f"input-{index}", request, sources_folder)
+        folder = _IndexedFolder(bundle / f"input-{index}", manifest)
+        pages = _bundle_file(item, pinned, folder, request, sources_folder)
         location = f" {item.name} sha256 {item.digest} at" if item.name else ""
         lines.append(f"{item.label}:{location}")
+        if len(pages) > 1:
+            entry = manifest.files[-1]
+            lines.append(f"  {len(pages)} pages, {entry['total_bytes']} bytes total")
         for page, continuation in pages:
             name = str(page.relative_to(bundle))
             kind = "answer" if item.label == "Previous answer" else "source"
@@ -755,7 +906,7 @@ def _build_bundle(
             f"write it to `{RETRY_ANSWER}` in this bundle and reply `Done.`"
         )
     lines.extend(request.feedback)
-    (bundle / "REQUEST.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    manifest.finish("\n".join(lines) + "\n")
 
 
 @dataclass
@@ -1827,6 +1978,8 @@ def call_codex(
         TMPPREFIX=str(bundle_temp / "zsh"),
     )
     prompt = RETRY_PROMPT if options.module_retry else PROMPT
+    if options.allow_truncated:
+        prompt = build_truncated_retry_prompt(bundle, prompt)
     with tempfile.TemporaryDirectory(prefix="reply-", dir=events.parent) as temp:
         output_path = Path(temp) / "answer.md"
         with _call_logs(events, telemetry) as (saved_events, stream, log):

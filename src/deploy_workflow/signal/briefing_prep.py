@@ -24,6 +24,7 @@ from deploy_workflow.signal.store import FILING, MARKET, VENDOR_EMAIL
 log = logging.getLogger(__name__)
 SUMMARY_LIMIT, TITLE_LIMIT, MAX_BRIEFING_WEB_SEARCHES = 300, 500, 8
 MAX_ITEMS_IN_PROMPT, MAX_TOPIC_QUERY_CHARS = 40, 120
+_NO_USABLE_WEB_RESULT = "no usable result"
 _TOK_RE = re.compile(r"[a-z0-9]{2,}")
 _KIND_TO_CAT = {"rating action": "rating_action", "regulatory case": "regulator_decision"}
 
@@ -754,7 +755,7 @@ def run_web_search(
     web_search: Any | None,
     now: datetime,
 ) -> tuple[list[WebItem], str]:
-    """Execute opt-in bounded public web search after host-construction or leak-guard screening."""
+    """Run opt-in public web search and give empty focused outcomes one visible lane."""
     if not bool(ctx.briefing["allow_web_search"]):
         return [], "disabled"
     window = ctx.window
@@ -763,16 +764,21 @@ def run_web_search(
     saved = _saved_web_result(db, ctx.claim.run_id, window)
     if web_search is None and saved is None:
         return [], "unavailable"
-    if str(ctx.briefing["mode"]) == "pulse":
+    if (refusal := ai_ledger.briefing_quota_refusal(db, now, ctx.claim.triggered_by)) is not None:
+        raise refusal
+    is_pulse = str(ctx.briefing["mode"]) == "pulse"
+    if is_pulse:
         labels = list(ctx.markets) if ctx.markets else list(email_parsers.MARKETS)
         queries = list(leak_guard.build_pulse_queries(labels[:MAX_BRIEFING_WEB_SEARCHES], window))
     else:
         query = _screened_focused_query(db, ctx, scope_provider, window)
         if query is None:
-            return [], "blocked_leak_guard"
+            return [], _NO_USABLE_WEB_RESULT
         queries = [query]
-    if (refusal := ai_ledger.briefing_quota_refusal(db, now, ctx.claim.triggered_by)) is not None:
-        raise refusal
-    if saved is not None:
-        return saved
-    return _collect_web_hits(db, ctx.claim, web_search, queries, window)
+    hits, lane = (
+        _collect_web_hits(db, ctx.claim, web_search, queries, window) if saved is None else saved
+    )
+    if not is_pulse and not hits:
+        log.info("Briefing %s web_search ended with lane %s", ctx.briefing["id"], lane)
+        lane = _NO_USABLE_WEB_RESULT
+    return hits, lane

@@ -46,7 +46,7 @@ from deploy_vii.contracts import (
     PathwayId,
     Run,
 )
-from deploy_vii.preparation import OCR_ADDED_MARK, OCR_MARK, OCR_MISSING
+from deploy_vii.preparation import OCR_ADDED_MARK, OCR_MARK, has_ocr_unavailable_note
 from deploy_vii.registry import HybridMode, hybrid_order, is_audit_id, modules, plan
 from deploy_vii.report_view import _spec_of, pathways
 from deploy_workflow import (
@@ -104,6 +104,7 @@ from deploy_workflow.handoff_delivery import (
     MarkdownLayout,
     MarkdownRoute,
     comment_opener,
+    heading_of,
     hide_comments,
     hide_fenced,
     physical_lines,
@@ -301,6 +302,7 @@ from deploy_workflow.owners.cpos_launch_prompts import (
     READER_METADATA_RULES,
     READER_PERSONA,
     ROUTING_RULES,
+    SOURCES_PROVENANCE_CONTRACT,
     SOURCES_RULES,
     STRESS_BLOCK,
     TEST_DISTRESS_BLOCK,
@@ -316,6 +318,7 @@ from deploy_workflow.owners.cpos_launch_prompts import (
     document_coverage_block,
     readiness_blockers_block,
     scoped_cp2_scorecard_block,
+    transport_rules,
     voice_rules,
 )
 from deploy_workflow.owners.cpos_launch_review import _charge_notes, _print_review, _review_lines
@@ -369,6 +372,7 @@ from deploy_workflow.projection_market import VALUATION_MARKET_FILENAME, load_va
 from deploy_workflow.prose_checks import (
     DATA_MODULES,
     READER_HEADINGS,
+    _strip_comments,
     figure_issues,
     findings_sentences,
     gap_severity_issues,
@@ -383,6 +387,7 @@ from deploy_workflow.research.weblookup import (
     Refused,
     _closes_fence,
     _fence_opener,
+    _unwrap_line,
     bare_host_problem,
     usable_user_agent,
 )
@@ -496,6 +501,7 @@ __all__ = [
     "has_scope",
     "host_request",
     "host_review_lines",
+    "instructions",
     "method_heading",
     "method_sections",
     "methods_for",
@@ -722,7 +728,7 @@ def _read_pinned_source_text(directory: Path, rel_name: str, expected_sha: str) 
         if not isinstance(row, dict) or type(row.get("page")) is not int or row["page"] != number:
             return None
         body = row.get("text")
-        if not isinstance(body, str) or "OCR failed:" in body or OCR_MISSING in body:
+        if not isinstance(body, str) or "OCR failed:" in body or has_ocr_unavailable_note(body):
             return None
         pages.append(body)
     return pages if any(page.strip() for page in pages) else None
@@ -857,7 +863,7 @@ def _pin_one_issuer_file(
     host: bool,
     origins: dict[str, str],
     read_pages: Callable[[str, bytes, bool], list[str]],
-) -> tuple[str, bytes, tuple[str, ...], bool, bool]:
+) -> tuple[str, bytes, tuple[str, ...], bool, bool, int]:
     if host and (not name.isprintable() or not os.path.realpath(path).isprintable()):
         # A host session reads both the source name and its resolved path in the request block:
         # a line break or control character in either could forge a line of it.
@@ -887,10 +893,12 @@ def _pin_one_issuer_file(
         tuple(pages[:FIRST_PAGES]),
         _has_readable_text(pages),
         is_html,
+        len(pages),
     )
 
 
 class _IssuerFileOptions(TypedDict, total=False):
+    page_counts: dict[str, tuple[str, int]]
     cover_only: bool
     host: bool
     unpinned_pdfs: frozenset[str]
@@ -962,7 +970,7 @@ def _issuer_files(
         ):
             ignored.append(name)
             continue
-        key, data, first_pages, readable_text, is_html = _pin_one_issuer_file(
+        key, data, first_pages, readable_text, is_html, page_count = _pin_one_issuer_file(
             path, name, host=host, origins=origins, read_pages=read_pages
         )
         covers[key] = (name, first_pages, readable_text)
@@ -971,6 +979,8 @@ def _issuer_files(
             pinned[key] = HandoffInput(path=f"source-text/{key}", sha256=_sha(data))
         else:
             pinned[key] = HandoffInput(path=os.path.relpath(path, directory), sha256=_sha(data))
+        if not cover_only and "page_counts" in options:
+            options["page_counts"][key] = (pinned[key].sha256, page_count)
     if not covers:
         raise LaunchRefused(f"--sources {folder}: no readable issuer file")
     return pinned, converted, tuple(ignored), covers
@@ -1632,6 +1642,19 @@ def _instructions(
     # CP-4's source gate reads its legal documents; Plan 3 (Primary scope) will read its run type.
     context: RunContext,
 ) -> bytes:
+    return instructions(run, module, routes, context=context)
+
+
+def instructions(
+    run: Run,
+    module: str,
+    routes: Sequence[MarkdownRoute] = (),
+    *,
+    context: RunContext | None = None,
+) -> bytes:
+    """Assemble a module prompt, including report selectors when routes are supplied."""
+    if module == "CP-4" and context is None:
+        raise ValueError("CP-4 instructions require the run context")
     asked: list[MarkdownRoute | OwnerTable] = [r for r in routes if r.module_id == module]
     # A report selector named like a reader passage (CP-2's `Key findings`) is that passage: it
     # is written once, as the passage, or the section would repeat and delivery would refuse it.
@@ -1668,9 +1691,13 @@ def _instructions(
         "mechanics. Keep every analytical duty. Method issuers are examples, never evidence.\n\n"
         f"Source `{CONTEXT_SOURCE_ID}` gives dated run settings and inputs, never issuer evidence. "
         "A blank input is missing.\n\n"
-        + (f"{_SOURCE_GATE}\n\n" if module == "CP-4" and no_legal_documents(context) else "")
+        + (
+            f"{_SOURCE_GATE}\n\n"
+            if module == "CP-4" and context is not None and no_legal_documents(context)
+            else ""
+        )
         + LIVE_READING
-        + TRANSPORT_RULES
+        + transport_rules(module)
         + ROUTING_RULES
         + scope
         + (PRESENCE_RULE if phases or has_scope(module, run.pathway) else "")
@@ -1689,7 +1716,9 @@ def _instructions(
             readiness_blockers_block(
                 effective_deal_stage(context.run), context.attachments.legal_documents
             )
-            if module not in NOT_ANALYTICAL and context.run.run_type in {"primary", "secondary"}
+            if context is not None
+            and module not in NOT_ANALYTICAL
+            and context.run.run_type in {"primary", "secondary"}
             else ""
         )
         + coverage_instructions(module, phases)
@@ -2209,14 +2238,49 @@ def _refuse_provider_settings(given: Mapping[str, bool]) -> None:
         raise LaunchRefused(f"--config host calls no provider and does not take {', '.join(named)}")
 
 
+def _pricing_file(directory: Path, relative: str) -> bytes:
+    # Issuer pins can start with ".." before the output directory exists.
+    path = Path(os.path.abspath(directory / relative))
+    for component in (*reversed(path.parents), path):
+        if component.is_symlink() or component.is_junction():
+            raise ValueError(f"pricing input crosses a symlink or junction: {component}")
+    return _read_regular_bytes(path)
+
+
+def _cp0_page_counts(
+    directory: Path,
+    sources: Mapping[str, HandoffInput],
+    staged: Mapping[str, bytes],
+    page_counts: Mapping[str, tuple[str, int]] | None = None,
+) -> dict[str, int]:
+    counts = {}
+    for name, spec in sources.items():
+        # Converted filings and refreshed workbooks are pinned before they reach disk.
+        if Path(spec.path).is_absolute():
+            raise ValueError(f"absolute pricing input path: {spec.path}")
+        if page_counts is not None and name in page_counts:
+            digest, count = page_counts[name]
+            if digest == spec.sha256 and type(count) is int and count > 0:
+                counts[name] = count
+                continue
+        raw = staged[spec.path] if spec.path in staged else _pricing_file(directory, spec.path)
+        if _sha(raw) != spec.sha256:
+            raise ValueError(f"cpos_input_changed: {name}")
+        counts[name] = len(_pages(name, raw))
+    return counts
+
+
 def _first_call_hold(  # noqa: PLR0913 - the run and the pricing inputs
     config: str,
     run: Run,
     texts: Mapping[str, bytes],
     sources: Mapping[str, HandoffInput],
     *,
+    directory: Path,
+    staged: Mapping[str, bytes],
     high: frozenset[str],
     web_search: bool,
+    page_counts: Mapping[str, tuple[str, int]] | None = None,
 ) -> Decimal:
     """What one call of the largest module counts against the cap while in flight. CP-0 can be
     sized now; later modules are estimated from their instructions, whose upstream handoffs are
@@ -2239,6 +2303,7 @@ def _first_call_hold(  # noqa: PLR0913 - the run and the pricing inputs
         run,
         texts["CP-0"],
         {name: spec.sha256 for name, spec in cp0_sources.items()},
+        source_pages=_cp0_page_counts(directory, cp0_sources, staged, page_counts),
         config=config,
         max_output=output_limit(config),
         effort="high" if "CP-0" in high else CONFIGS[config].effort,
@@ -2842,10 +2907,12 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
         requested_modules=requested,
         phase_selection=phase_selection,
     )
+    page_counts: dict[str, tuple[str, int]] = {}
     pinned, converted, ignored, covers = _issuer_files(
         folder,
         context_path,
         directory,
+        page_counts=page_counts,
         host=host,
         unpinned_pdfs=unpinned_pdfs,
         pinned_pdfs=pinned_pdfs or {},
@@ -2977,7 +3044,17 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
         ),
     }
     high = sent_at_high(config, high_modules, ordered)
-    hold = _first_call_hold(config, run, texts, own_sources, high=high, web_search=web_search)
+    hold = _first_call_hold(
+        config,
+        run,
+        texts,
+        own_sources,
+        directory=directory,
+        staged={**converted, **staged_rv, own_sources[CONTEXT_SOURCE_ID].path: raw_context},
+        page_counts=page_counts,
+        high=high,
+        web_search=web_search,
+    )
     frozen = held is not None or approved is not None
     direction_comparison = prior is not None
     if not host and prior is not None and history.runs:
@@ -3465,6 +3542,336 @@ def _ocr_citation_issues(task: HandoffTask, text: str) -> tuple[str, ...]:
     return tuple(form for form in held if form is not None)
 
 
+def _visible_source_lines(text: str) -> Iterator[tuple[str, tuple[int, str] | None]]:
+    fence = None
+    in_comment = False
+    for raw in physical_lines(text):
+        line, fence, in_comment = _unwrap_line(raw, fence, in_comment)
+        if line is None:
+            continue
+        # _unwrap_line preserves table-id comments for other consumers.
+        line, _ = _strip_comments(line, False)
+        stripped = line.lstrip()
+        heading = heading_of(stripped) if len(line) - len(stripped) <= 3 else None
+        yield line, heading
+
+
+def _source_lines(text: str) -> tuple[list[str], list[str]]:
+    """Keep subsections, ignoring hidden headings and examples."""
+    ordinal_lines: list[str] = []
+    handoff_lines: list[str] = []
+    inside = False
+    for line, heading in _visible_source_lines(text):
+        if heading and heading[0] <= 2:
+            if inside:
+                break
+            inside = heading == (2, "Sources")
+        elif inside:
+            ordinal_lines.append(line)
+            handoff_lines.append("" if heading else line)
+    return ordinal_lines, handoff_lines
+
+
+_SOURCE_DIGEST = re.compile(r"(?<![0-9a-fA-F])[0-9a-fA-F]{64}(?![0-9a-fA-F])")
+_PRODUCER_HEADERS = frozenset({"producer", "module", "handoff", "upstream", "code", "module code"})
+_NON_OWNER_HEADERS = frozenset({"use", "notes", "note", "date", "document date"})
+_LIST_ITEM = re.compile(r"^(\s*)(?:[-+*]|\d+[.)])\s")
+
+
+def _is_table_separator(line: str) -> bool:
+    stripped = line.strip()
+    if "|" not in stripped:
+        return False
+    cells = _table_cells(stripped if stripped.startswith("|") else "|" + stripped)
+    return bool(cells) and all(re.fullmatch(r":?-+:?", cell.strip()) for cell in cells)
+
+
+def _is_descriptive_column(col: int, label: str, digest_col: int) -> bool:
+    return label == "document" or (col < min(digest_col, 2) and label not in _NON_OWNER_HEADERS)
+
+
+def _ordered_owners(cells: list[str], headers: list[str], index: int) -> tuple[str, str, str]:
+    primary: list[str] = []
+    source: list[str] = []
+    fallback: list[str] = []
+    for col, (label, cell) in enumerate(zip(headers, cells, strict=False)):
+        if label in _PRODUCER_HEADERS:
+            primary.append(cell)
+        elif label == "source":
+            source.append(cell)
+        elif _is_descriptive_column(col, label, index):
+            fallback.append(cell)
+    return " ".join(primary), " ".join(source), " ".join(fallback)
+
+
+def _table_source_fields(cells: list[str], headers: list[str]) -> tuple[str, str, str, str]:
+    if headers:
+        index = headers.index("sha256")
+        owners = _ordered_owners(cells, headers, index)
+        return *owners, cells[index] if index < len(cells) else ""
+    # Historical rows put the digest before any use notes.
+    for index, cell in enumerate(cells):
+        if _SOURCE_DIGEST.search(cell):
+            return "", "", " ".join(cells[: min(index, 2)]), cell
+    return "", "", "", ""
+
+
+def _line_indent(line: str) -> int:
+    return len(line[: len(line) - len(line.lstrip())].expandtabs(4))
+
+
+def _has_entity(line: str, producers: re.Pattern[str], pinned: re.Pattern[str] | None) -> bool:
+    return bool(producers.search(_strip_pinned(line, pinned))) or bool(
+        pinned and pinned.search(line)
+    )
+
+
+def _pop_stack(stack: list[tuple[int, bool, list[str]]], min_indent: int) -> Iterator[str]:
+    while stack and stack[-1][0] >= min_indent:
+        _, _, parts = stack.pop()
+        yield " ".join(parts)
+
+
+def _add_list_item(
+    stack: list[tuple[int, bool, list[str]]],
+    indent: int,
+    bullet: re.Match[str],
+    producers: re.Pattern[str],
+    pinned: re.Pattern[str] | None,
+) -> None:
+    line = bullet.string
+    owns = _has_entity(line, producers, pinned)
+    # A Use property can mention a downstream producer without starting a handoff.
+    is_use = line[bullet.end() :].lstrip().lower().startswith("use:")
+    if is_use and not _SOURCE_DIGEST.search(line) and not (pinned and pinned.search(line)):
+        owns = False
+    if not owns and stack and stack[-1][1]:
+        stack[-1][2].append(line.strip())
+    else:
+        stack.append((indent, owns, [line]))
+
+
+def _join_list_items(
+    lines: list[str], producers: re.Pattern[str], pinned: re.Pattern[str] | None
+) -> Iterator[str]:
+    stack: list[tuple[int, bool, list[str]]] = []
+    for line in lines:
+        if not line.strip() or "|" in line:
+            yield from _pop_stack(stack, -1)
+            yield line
+            continue
+
+        bullet = _LIST_ITEM.match(line)
+        indent = len(bullet[1].expandtabs(4)) if bullet else _line_indent(line)
+        yield from _pop_stack(stack, indent)
+        if bullet:
+            _add_list_item(stack, indent, bullet, producers, pinned)
+        elif (
+            stack
+            and stack[-1][1]
+            and not (producers.search(_strip_pinned(line, pinned)) and _SOURCE_DIGEST.search(line))
+        ):
+            stack[-1][2].append(line.strip())
+        else:
+            yield line
+    yield from _pop_stack(stack, -1)
+
+
+def _source_fields(
+    lines: list[str], producers: re.Pattern[str], pinned: re.Pattern[str] | None
+) -> Iterator[tuple[str, str, str, str]]:
+    headers: list[str] = []
+    for line in _join_list_items(lines, producers, pinned):
+        if _is_table_separator(line):
+            continue
+        if "|" not in line or _LIST_ITEM.match(line):
+            headers = []
+            yield "", "", line, line
+            continue
+        cells = _table_cells(line if line.lstrip().startswith("|") else "|" + line)
+        labels = [cell.strip("*_` ").lower() for cell in cells]
+        if "sha256" in labels and not _SOURCE_DIGEST.search(line):
+            headers = labels
+            continue
+        yield _table_source_fields(cells, headers)
+
+
+def _pinned_pattern(names: Sequence[str]) -> re.Pattern[str] | None:
+    ordered = sorted((name for name in names if name), key=len, reverse=True)
+    if not ordered:
+        return None
+    escaped = "|".join(map(re.escape, ordered))
+    return re.compile(
+        rf"(?<![A-Za-z0-9./-])(?<![A-Za-z0-9]_)(?:{escaped})"
+        rf"(?![A-Za-z0-9/-]|\.(?=[A-Za-z0-9_./-])|_(?=[A-Za-z0-9]))"
+    )
+
+
+def _strip_pinned(text: str, pattern: re.Pattern[str] | None) -> str:
+    return pattern.sub(" ", text) if pattern else text
+
+
+def _ordinal_issues(lines: list[str], sources: Mapping[str, bytes]) -> Iterator[str]:
+    body = _strip_pinned("\n".join(lines), _pinned_pattern(list(sources)))
+    locators = re.findall(r"(?<![A-Za-z0-9.-])(?<![A-Za-z0-9]_)input-\d+(?:/[^\s|`,)]*)?", body)
+    for locator in dict.fromkeys(match.rstrip("*_") for match in locators):
+        yield f"Replace `{locator}` in ## Sources with the module code or exact file name."
+
+
+def _pinned_digests(
+    owner: str, pinned: re.Pattern[str], sources: Mapping[str, bytes], hashes: dict[str, str]
+) -> Iterator[tuple[int, str]]:
+    for pin in pinned.finditer(owner):
+        filename = pin.group()
+        if filename not in hashes:
+            hashes[filename] = _sha(sources[filename])
+        yield pin.start(), hashes[filename]
+
+
+def _discard_pinned_digests(
+    owner: str,
+    pins: Iterator[tuple[int, str]],
+    digests: set[str],
+    expected: str | None,
+    producers: re.Pattern[str],
+) -> None:
+    for start, digest in pins:
+        if digest == expected:
+            continue
+        digests.discard(digest)
+        # A leading prior file owns the row even if its description repeats a code.
+        if expected and not producers.search(owner[:start]):
+            digests.discard(expected)
+
+
+def _row_producer(
+    primary: str,
+    source: str,
+    fallback: str,
+    producers: re.Pattern[str],
+    pinned: re.Pattern[str] | None,
+) -> tuple[re.Match[str] | None, str]:
+    explicit = producers.search(_strip_pinned(primary, pinned))
+    if explicit:
+        return explicit, "primary"
+    if pinned and pinned.search(source):
+        return None, ""
+    match = producers.search(source)
+    if match:
+        return match, "source"
+    match = producers.search(_strip_pinned(fallback, pinned))
+    return (match, "fallback") if match else (None, "")
+
+
+def _handoff_rows(
+    lines: list[str], required: Mapping[str, str], sources: Mapping[str, bytes]
+) -> Iterator[tuple[str, set[str]]]:
+    codes = "|".join(map(re.escape, sorted(required, key=len, reverse=True)))
+    producers = re.compile(
+        rf"(?<![A-Za-z0-9/\\-])(?<![A-Za-z0-9][._])"
+        rf"(?:{codes}|CP-[A-Z0-9]+(?:-[A-Z0-9]+)*)"
+        rf"(?![A-Za-z0-9/\\-]|[._](?=[A-Za-z0-9]))"
+    )
+    pinned = _pinned_pattern(list(sources.keys() - required.keys() - {CONTEXT_SOURCE_ID}))
+    pinned_hashes: dict[str, str] = {}
+    for primary, source, fallback, field in _source_fields(lines, producers, pinned):
+        producer, role = _row_producer(primary, source, fallback, producers, pinned)
+        if not producer:
+            continue
+        name = producer.group()
+        digests = set(_SOURCE_DIGEST.findall(field))
+        expected = required.get(name)
+        if pinned and role == "fallback":
+            pins = _pinned_digests(fallback, pinned, sources, pinned_hashes)
+            _discard_pinned_digests(fallback, pins, digests, expected, producers)
+        yield name, digests
+
+
+def _paired_handoff_issues(
+    lines: list[str], required: Mapping[str, str], sources: Mapping[str, bytes]
+) -> Iterator[str]:
+    matched: set[str] = set()
+    for name, digests in _handoff_rows(lines, required, sources):
+        expected = required.get(name)
+        if expected in digests:
+            matched.add(name)
+            digests.remove(expected)
+        if digests and (expected or digests.intersection(required.values())):
+            yield f"Correct the conflicting sha256 for {name} in ## Sources."
+    for name in required:
+        if name not in matched:
+            yield f"List the current {name} handoff with its exact sha256."
+
+
+def _handoff_source_issues(task: HandoffTask, text: str) -> Iterator[str]:
+    instructions = task.instructions
+    head = instructions if isinstance(instructions, str) else instructions.decode("utf-8")
+    required = {name: _sha(raw) for name, raw in task.handoffs.items() if not is_audit_id(name)}
+    if SOURCES_PROVENANCE_CONTRACT not in head:
+        for name, digest in required.items():
+            if digest not in text:
+                yield f"List the current {name} handoff with its exact sha256."
+        return
+    ordinal_lines, handoff_lines = _source_lines(text)
+    yield from _ordinal_issues(ordinal_lines, task.sources)
+    if required:
+        yield from _paired_handoff_issues(handoff_lines, required, task.sources)
+
+
+def _checker_task(task: HandoffTask) -> HandoffTask:
+    """The carry and method checks consume the original UTF-8 instruction bytes."""
+    if isinstance(task.instructions, str):
+        return HandoffTask(**{**vars(task), "instructions": task.instructions.encode("utf-8")})
+    return task
+
+
+def _source_issues(task: HandoffTask, text: str) -> list[str]:
+    issues = list(_source_gate_issues(task, text))  # first: a gated draft is rewritten
+    if task.run.as_of.isoformat() not in text:
+        issues.append(f"State the as-of date {task.run.as_of} in ## Request.")
+    issues.extend(_handoff_source_issues(task, text))
+    evidence = {_sha(v) for k, v in task.sources.items() if k != CONTEXT_SOURCE_ID}
+    if not any(digest in text for digest in evidence):
+        issues.append("List each issuer source relied on with its exact name and sha256.")
+    return issues
+
+
+def _adapter_issue(
+    layout: MarkdownLayout,
+    task: HandoffTask,
+    routes: tuple[MarkdownRoute, ...],
+    raw: bytes,
+    faults: Sequence[str],
+) -> str | None:
+    try:
+        if routes:
+            own = layout.model_copy(
+                update={
+                    "blocks": tuple(dict.fromkeys(r.block_id for r in routes)),
+                    "routes": routes,
+                    "front": tuple(r for r in layout.front if r.module_id == task.module_id),
+                }
+            )
+            with tempfile.TemporaryDirectory() as temporary:
+                (Path(temporary) / "answer.md").write_bytes(raw)
+                answer = HandoffInput(path="answer.md", sha256=_sha(raw))
+                delivery = DeliveryRequest(
+                    run=task.run, handoffs={task.module_id: answer}, layout=own
+                )
+                markdown_files(delivery, Path(temporary))
+        else:
+            require_issuer(
+                task.run, layout.issuer_aliases, task.module_id, raw.decode("utf-8").splitlines()
+            )
+            literal_module(task.module_id, raw)
+    except ValueError as error:
+        # its table error, listed below: the same text, or with the scan's hint after it
+        listed = any(f in (str(error), str(error) + BLANK_SPLITS) for f in faults)
+        if not listed:
+            return f"The report adapter refused this handoff: {error}"
+    return None
+
+
 def checker(layout: MarkdownLayout) -> Check:
     """Anchors and report selectors for one module's answer, so a defect is repaired inside the
     module's loop rather than found at delivery after every module was paid for."""
@@ -3472,16 +3879,9 @@ def checker(layout: MarkdownLayout) -> Check:
 
     def check(task: HandoffTask, raw: bytes) -> tuple[str, ...]:
         text = raw.decode("utf-8")
-        issues = list(_source_gate_issues(task, text))  # first: a gated draft is rewritten
+        issues = _source_issues(task, text)
+        task = _checker_task(task)
         _, readiness_issues = _readiness_review(task.module_id, text)
-        if task.run.as_of.isoformat() not in text:
-            issues.append(f"State the as-of date {task.run.as_of} in ## Request.")
-        for name, handoff in task.handoffs.items():
-            if not is_audit_id(name) and _sha(handoff) not in text:
-                issues.append(f"List the current {name} handoff with its exact sha256.")
-        evidence = {_sha(v) for k, v in task.sources.items() if k != CONTEXT_SOURCE_ID}
-        if not any(digest in text for digest in evidence):
-            issues.append("List each issuer source relied on with its exact name and sha256.")
         issues += [
             *prose_issues(
                 text,
@@ -3505,32 +3905,9 @@ def checker(layout: MarkdownLayout) -> Check:
             )
         routes = tuple(r for r in layout.routes if r.module_id == task.module_id)
         faults = table_faults(text)  # every malformed table, so one review names them all
-        refused = False
-        try:
-            if routes:
-                own = layout.model_copy(
-                    update={
-                        "blocks": tuple(dict.fromkeys(r.block_id for r in routes)),
-                        "routes": routes,
-                        "front": tuple(r for r in layout.front if r.module_id == task.module_id),
-                    }
-                )
-                with tempfile.TemporaryDirectory() as temporary:
-                    (Path(temporary) / "answer.md").write_bytes(raw)
-                    answer = HandoffInput(path="answer.md", sha256=_sha(raw))
-                    delivery = DeliveryRequest(
-                        run=task.run, handoffs={task.module_id: answer}, layout=own
-                    )
-                    markdown_files(delivery, Path(temporary))
-            else:
-                require_issuer(task.run, layout.issuer_aliases, task.module_id, text.splitlines())
-                literal_module(task.module_id, raw)
-        except ValueError as error:
-            # its table error, listed below: the same text, or with the scan's hint after it
-            listed = any(f in (str(error), str(error) + BLANK_SPLITS) for f in faults)
-            if not listed:
-                refused = True
-                issues.append(f"The report adapter refused this handoff: {error}")
+        refusal = _adapter_issue(layout, task, routes, raw, faults)
+        if refusal:
+            issues.append(refusal)
         issues += [
             *faults,
             *[
@@ -3548,7 +3925,7 @@ def checker(layout: MarkdownLayout) -> Check:
             *_pinned_scenario_issues(task, text),
             *_designation_issues(task, text),
         ]
-        if not (_blocked_at_gate(text) or refused):
+        if not (_blocked_at_gate(text) or refusal):
             issues += parser_parity_issues(text, faults, issues)
         pin = f"\n\n{cpos_forecast.FORECAST_LINES_PIN}.".encode()
         require_lines = pin in task.instructions.partition(METHOD_MARK.encode())[0]
@@ -5114,4 +5491,12 @@ def main(argv: Sequence[str] | None = None, *, allow_live: bool = True) -> int:
 
 
 if __name__ == "__main__":
+    if (digest := os.environ.get("CREDIT_OS_INSTALL_LEASE_PAIR")) is not None:
+        from windows.ownership import LeaseRefused, hold_writer
+
+        try:
+            hold_writer(Path(__file__).resolve().parents[3], digest)
+        except LeaseRefused as error:
+            print(error, file=sys.stderr)
+            sys.exit(2)
     sys.exit(main())
