@@ -44,6 +44,7 @@ _BACKUP_CACHE_LIMIT = 64
 _MAX_APPROVAL_BODY = 16 * 1024
 _MAX_AUTHORITY_BYTES = 16 * 1024 * 1024
 _SQLITE_MAX_ID = (1 << 63) - 1
+_SQLITE_WAL_HEADER_BYTES = 32
 _STORES = (
     "accounts.db",
     "watchlists.db",
@@ -137,15 +138,22 @@ def _snapshot_live_store(name: str, path: Path, scratch: Path) -> Path:
     path = _checked_local_folder(path.parent) / path.name
     _check_database_paths(path)
     journal = path.with_name(path.name + "-journal")
-    if journal.exists(follow_symlinks=False):
+    wal = path.with_name(path.name + "-wal")
+    truncated_wal = False
+    # SQLite notices a nonempty WAL sidecar before reading the database header.
+    with suppress(FileNotFoundError):
+        truncated_wal = 0 < wal.lstat().st_size < _SQLITE_WAL_HEADER_BYTES
+    if journal.exists(follow_symlinks=False) or truncated_wal:
         return path
-    sidecars = tuple(path.with_name(path.name + suffix) for suffix in ("-journal", "-wal", "-shm"))
+    sidecars = (journal, wal, path.with_name(path.name + "-shm"))
     target = scratch / Path(name).name
     before = None if any(p.exists(follow_symlinks=False) for p in sidecars) else _file_stamp(path)
+    confirmed_wal = False
     try:
         with closing(backup_stores._open(path, "ro&immutable=1")) as probe:
             if ops_health._journal_header_mode(path, isolated=False) != "wal":
                 return path
+            confirmed_wal = True
             if before is not None:
                 _write_wal_snapshot(probe, target)
                 if (
@@ -160,7 +168,7 @@ def _snapshot_live_store(name: str, path: Path, scratch: Path) -> Path:
     if journal.exists(follow_symlinks=False):
         return path
     with closing(backup_stores._open(path, "ro", 0.5)) as reader:
-        if reader.execute("PRAGMA journal_mode").fetchone() != ("wal",):
+        if not confirmed_wal and reader.execute("PRAGMA journal_mode").fetchone() != ("wal",):
             return path
         return _write_wal_snapshot(reader, target)
 

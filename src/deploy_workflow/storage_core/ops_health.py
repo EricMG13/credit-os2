@@ -2,15 +2,13 @@
 
 import hashlib
 import json
-import multiprocessing
 import os
 import re
 import shutil
 import sqlite3
+import stat
 from collections.abc import Callable, Iterator, Mapping
 from collections.abc import Set as AbstractSet
-from concurrent.futures import ProcessPoolExecutor
-from concurrent.futures.process import BrokenProcessPool
 from contextlib import ExitStack, closing, suppress
 from dataclasses import dataclass
 from pathlib import Path
@@ -345,19 +343,31 @@ def _read_sqlite_header(path: Path) -> bytes:
 
 
 def _journal_header_mode(path: Path, *, isolated: bool) -> str | None:
-    if os.name == "posix" and not isolated:
-        # Closing a raw descriptor in this process can drop SQLite's POSIX file locks.
-        context = multiprocessing.get_context("spawn")
-        try:
-            with ProcessPoolExecutor(max_workers=1, mp_context=context) as executor:
-                header = executor.submit(_read_sqlite_header, path).result()
-        except BrokenProcessPool as error:
-            raise StoreError("The store header could not be read.") from error
-    else:
+    if isolated or os.name != "posix":
         header = _read_sqlite_header(path)
-    if header[:16] != b"SQLite format 3\x00":
+        if header[:16] != b"SQLite format 3\x00":
+            return None
+        return {b"\x01\x01": "delete", b"\x02\x02": "wal"}.get(header[18:20])
+
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        raise StoreError("The SQLite store path changed.")
+    if info.st_size < 100:
         return None
-    return {b"\x01\x01": "delete", b"\x02\x02": "wal"}.get(header[18:20])
+    uri = path.as_uri() + "?mode=ro"
+    # SQLite manages descriptor closure so existing POSIX locks stay in place.
+    try:
+        with closing(sqlite3.connect(uri + "&immutable=1", uri=True, timeout=0.0)) as db:
+            db.execute("SELECT 1 FROM main.sqlite_schema LIMIT 1").fetchone()
+    except sqlite3.Error:
+        return None
+
+    with closing(sqlite3.connect(uri + "&nolock=1", uri=True, timeout=0.0)) as db:
+        try:
+            return "delete" if db.execute("PRAGMA journal_mode").fetchone() == ("delete",) else None
+        except sqlite3.OperationalError:
+            # The pager refuses WAL with locking disabled before opening any sidecars.
+            return "wal"
 
 
 def _open_ro(
@@ -368,6 +378,8 @@ def _open_ro(
     if not path.exists(follow_symlinks=False):
         return _closed(store, "store_missing", "Store file missing.")
     wal, shm, journal = (path.with_name(path.name + s) for s in ("-wal", "-shm", "-journal"))
+    if journal.exists(follow_symlinks=False) and journal.lstat().st_size:
+        return _closed(store, *_HOT_JOURNAL)
     has_wal = wal.exists(follow_symlinks=False)
     active_wal = has_wal and wal.stat(follow_symlinks=False).st_size > 0
     if not isolated and (active_wal or shm.exists(follow_symlinks=False)):
@@ -377,8 +389,6 @@ def _open_ro(
     mode = _journal_header_mode(path, isolated=isolated)
     if mode is None:
         return _closed(store, *_INTEGRITY_FAILED)
-    if mode == "wal" and journal.exists(follow_symlinks=False) and journal.lstat().st_size:
-        return _closed(store, *_HOT_JOURNAL)
     if has_wal and mode != "wal":
         return _closed(store, "snapshot_inconsistent", "WAL sidecar does not match the store mode.")
     read_path = path

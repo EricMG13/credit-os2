@@ -46,6 +46,25 @@ _EDITIONS = "editions"
 _RECONCILER = "deploy_workflow.storage_core.reconciler"
 _MAX_RESTORE_GENERATION = 2**63 - 1
 _AUTHORITY_UNAVAILABLE = "The library cannot be read right now."
+# Legacy schema from HISTORY_TABLES in react_frontend/market_history.py.
+_LEGACY_MARKET_TABLES: tuple[str, ...] = (
+    """CREATE TABLE IF NOT EXISTS rv_history_meta (id INTEGER PRIMARY KEY CHECK (id = 1),
+        retain_history INTEGER NOT NULL DEFAULT 0, market_history_revision INTEGER NOT NULL
+        DEFAULT 0, last_purged_at TEXT, audit_log_json TEXT NOT NULL DEFAULT '[]')""",
+    """CREATE TABLE IF NOT EXISTS rv_snapshots (workbook_as_of_date TEXT PRIMARY KEY,
+        date_source TEXT NOT NULL, content_sha256 TEXT NOT NULL, read_at TEXT NOT NULL,
+        schema_version TEXT NOT NULL)""",
+    """CREATE TABLE IF NOT EXISTS rv_history_instruments (
+        workbook_as_of_date TEXT NOT NULL, tranche_key TEXT NOT NULL, identity_kind TEXT NOT NULL,
+        borrower_name TEXT, company TEXT, currency TEXT, composite_rating TEXT,
+        composite_rank INTEGER, metrics_json TEXT NOT NULL, tranche_sig TEXT NOT NULL,
+        quote_date TEXT NOT NULL, seniority_rank INTEGER NOT NULL DEFAULT 99,
+        PRIMARY KEY (workbook_as_of_date, tranche_key))""",
+    """CREATE TABLE IF NOT EXISTS rv_history_indices (
+        workbook_as_of_date TEXT NOT NULL, series_key TEXT NOT NULL, index_name TEXT NOT NULL,
+        index_id TEXT, currency TEXT, conflict_reason TEXT, metrics_json TEXT NOT NULL,
+        quote_date TEXT NOT NULL, PRIMARY KEY (workbook_as_of_date, series_key))""",
+)
 _RestoreAuthority = tuple[Path | None, bool]
 _AUTHORITY_STATE_TABLE_SQL: dict[str, str] = {
     "iq_selections": "SELECT 1 FROM iq_selections LIMIT 1",
@@ -575,7 +594,6 @@ def _legacy_unbound_restore(
         return False
     from deploy_workflow.iq import chat_schema, notes_schema, step_holds_schema, thesis
     from deploy_workflow.iq import store as iq_store
-    from react_frontend import market_history
 
     families = (chat_schema.CHAT, thesis.FAMILY, step_holds_schema.FAMILY, notes_schema.FAMILY)
     statements = (*iq_store._STATEMENTS, *(sql for family in families for sql in family.ddl))
@@ -592,7 +610,7 @@ def _legacy_unbound_restore(
             return False
     with closing(_open(paths["_engine/market.sqlite"], "ro&immutable=1")) as market:
         return market.execute("PRAGMA user_version").fetchone() == (0,) and _matches_legacy_schema(
-            market, market_history.HISTORY_TABLES
+            market, _LEGACY_MARKET_TABLES
         )
 
 

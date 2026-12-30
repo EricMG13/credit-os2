@@ -18,6 +18,7 @@ from .fact_publisher import (
 )
 from .host_private import purge_iq_retention
 from .protocols import StoreError, TrustZone
+from .publications import derived_idea_state
 
 _RUN_SQL = {
     "host_private": (
@@ -125,12 +126,19 @@ def _reconcile_accounts(db: sqlite3.Connection, auth: Authority) -> None:
 
 
 def _withdraw_notes(db: sqlite3.Connection, auth: Authority) -> None:
-    from deploy_workflow.iq.notes import _set_status
-
     db.execute("UPDATE research_notes SET status = status WHERE 0")
     rows = db.execute("SELECT idea_id FROM research_notes WHERE status != 'withdrawn'")
+    stamp = auth.now.isoformat()
+    state = derived_idea_state("withdrawn")
     for idea_id in [key for (key,) in rows if str(key) in auth.withdrawn_notes]:
-        _set_status(db, idea_id, "withdrawn", auth.now.isoformat())
+        db.execute(
+            "UPDATE research_notes SET status = ?, updated_at = ? WHERE idea_id = ?",
+            ("withdrawn", stamp, idea_id),
+        )
+        db.execute(
+            "UPDATE ideas SET state = ?, rev = rev + 1, updated_at = ? WHERE id = ?",
+            (state, stamp, idea_id),
+        )
 
 
 def _purge_screen_previews(db: sqlite3.Connection, auth: Authority) -> None:

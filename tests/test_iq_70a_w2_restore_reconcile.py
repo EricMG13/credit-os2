@@ -152,10 +152,12 @@ def test_w2_e01_reconcile_tuesday_revocations(
 
 
 def test_same_generation_revokes_shares_and_bumps_roster(stores: Paths, tmp_path: Path) -> None:
-    extra = """INSERT INTO desk_roster VALUES ('other', 1, 'active', 1, 1, 'Monday'),
+    extra = """INSERT INTO app_definitions VALUES ('b',1,1,22,'','','issuer','as_of_date',
+               'private','{}','{}',lower(hex(zeroblob(32))),lower(hex(zeroblob(32))),22,'Monday');
+INSERT INTO desk_roster VALUES ('other', 1, 'active', 1, 1, 'Monday'),
                ('other', 23, 'active', 1, 1, 'Monday');
 INSERT INTO app_shares VALUES ('disabled','a',1,22,'credit',1,1,'active',NULL,'Monday','Monday'),
-    ('disabled-owner','a',22,23,'credit',1,1,'active',NULL,'Monday','Monday'),
+    ('disabled-owner','b',22,23,'credit',1,1,'active',NULL,'Monday','Monday'),
     ('retained','a',1,23,'other',1,1,'active',NULL,'Monday','Monday');"""
     _sql(stores[HOST], _HOST_ROWS + extra)
     authority = auth.read_authority(authority_path=_authority(tmp_path / "tuesday.json"))
