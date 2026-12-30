@@ -13,6 +13,7 @@ from deploy_workflow.storage_core.external_authority import AuthorityUnavailable
 
 TRIAL_LIMIT = 3
 _HEX = re.compile(r"[0-9a-f]{64}")
+_RESULT_ID = re.compile(r"res-[0-9a-f]{16}")
 _GRID_KINDS = {"metric", "cited_table", "comparison", "evidence_link"}
 type _PriorCell = dict[str, object]
 _LABELS = {
@@ -137,6 +138,13 @@ def _valid_prior_row(row: object) -> bool:
         and isinstance(cell, dict)
         and cell.keys() <= _Cell.__annotations__.keys()
         and ("reused" not in cell or isinstance(cell["reused"], bool))
+        and (
+            "replacedPriorResultId" not in cell
+            or (
+                isinstance(replaced := cell["replacedPriorResultId"], str)
+                and _RESULT_ID.fullmatch(replaced) is not None
+            )
+        )
         and all(value is None or isinstance(value, bool) or _text(value) for value in cell.values())
         for block, cell in row.items()
     )
@@ -187,8 +195,11 @@ def _digest(value: object) -> str:
 
 
 def _matches(cell: _Cell, prior: _PriorCell) -> bool:
+    replaced = prior.get("replacedPriorResultId")
     return (
         cell["reused"]
+        and isinstance(prior.get("reused"), bool)
+        and (replaced is None or (prior["reused"] is False and replaced != cell["resultId"]))
         and prior.get("status") == cell["status"]
         and prior.get("statusLabel") == cell["statusLabel"]
         and prior.get("blockId") == cell["blockId"]
@@ -197,15 +208,18 @@ def _matches(cell: _Cell, prior: _PriorCell) -> bool:
     )
 
 
-def _offered(request: _Request, remaining: int, receipt: str, matching: bool) -> bool:
+def _receipt(request: _Request, payload: object) -> str:
+    return hmac.digest(request["hmac_key"], app_store._json(payload).encode(), "sha256").hex()
+
+
+def _offered(request: _Request, remaining: int, payload: object) -> bool:
     submitted = request.get("trial_receipt")
     return (
         request.get("trial_confirmed") is True
         and remaining > 0
-        and matching
         and isinstance(submitted, str)
         and submitted.isascii()
-        and hmac.compare_digest(submitted, receipt)
+        and hmac.compare_digest(submitted, _receipt(request, payload))
     )
 
 
@@ -227,6 +241,7 @@ def _grid(
     previous = request.get("prior_cells") or {}
     rows: list[_Row] = []
     entries = []
+    prior_entries = []
     matching = True
     for i, doc in enumerate(docs):
         doc_id = doc["docId"]
@@ -239,13 +254,15 @@ def _grid(
             cell = _cell(doc, block, block_hash, old, labels)
             if evaluated:
                 matching = matching and _matches(cell, old)
-                entries.append((doc_id, block, cell["depHash"], cell["resultId"], cell["status"]))
+                entry = (doc_id, block, cell["depHash"], cell["resultId"], cell["status"])
+                entries.append((*entry, cell["reused"], cell.get("replacedPriorResultId")))
+                prior_entries.append((*entry, old.get("reused"), old.get("replacedPriorResultId")))
             cells.append(cell)
         row_status = "evaluated" if evaluated else "queued_for_bulk"
         rows.append(_Row(docId=doc_id, label=doc["label"], rowStatus=row_status, cells=cells))
     queued = [(d["docId"], d["revision"], d["contentSha256"]) for d in docs[count:]]
-    payload = ("iq.app_trial.v1", request["actor"].id, _digest(definition), entries, queued)
-    receipt = hmac.digest(request["hmac_key"], app_store._json(payload).encode(), "sha256").hex()
+    # Confirm the metadata previously issued, which can differ from this response's reuse flags.
+    context = ("iq.app_trial.v2", request["actor"].id, _digest(definition), queued)
     remaining = len(rows) - count
     return TrialGrid(
         columns=columns,
@@ -254,8 +271,8 @@ def _grid(
         trialCount=count,
         remainingCount=remaining,
         recheckedCount=sum(any("replacedPriorResultId" in c for c in row["cells"]) for row in rows),
-        trialReceipt=receipt,
-        bulkOfferAllowed=_offered(request, remaining, receipt, matching),
+        trialReceipt=_receipt(request, (*context, entries)),
+        bulkOfferAllowed=matching and _offered(request, remaining, (*context, prior_entries)),
         modelCalls=0,
     )
 

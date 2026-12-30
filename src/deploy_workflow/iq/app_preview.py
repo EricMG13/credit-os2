@@ -269,6 +269,16 @@ def _access(db: Connection, scope: app_store._Scope, restricted: bool) -> _Acces
     return _Access(db, actor, authority, now, grants, revoked, restricted)
 
 
+def _normalize_redactions(definition: object) -> object:
+    if (
+        isinstance(definition, dict)
+        and isinstance(blocks := definition.get("blocks"), list)
+        and app_store._redacted_blocks(blocks)
+    ):
+        return app_store._preview_definition(definition)
+    return definition
+
+
 def preview_app(
     db: Connection,
     *,
@@ -292,12 +302,14 @@ def preview_app(
 
             saved = app_sharing.open_shared_or_owned_app(db, app_id, **scope)
             definition = app_sharing._load_definition(db, app_id, saved["grantedVersion"])
-            definition = app_store._preview_definition(definition)
+        definition = _normalize_redactions(definition)
         access = _access(db, scope, simulate_restricted)
         catalogue = load_app_catalogue(db, **scope)
         issuers = set(bound.issuers)
         checked = app_validator.validate_app_for_preview(
-            definition, catalogue, permit=lambda pin: access.can_preview(pin, issuers)
+            definition,
+            catalogue,
+            permit=lambda pin: pin[0] != app_store._REDACTED and access.can_preview(pin, issuers),
         )
         refusals, migrations = checked.blocking_refusals, checked.migration_previews
         if not (refusals or migrations):

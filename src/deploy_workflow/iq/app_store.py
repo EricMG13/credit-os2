@@ -335,18 +335,11 @@ def get_app(host: Connection, app_id: str, **scope: Unpack[_Scope]) -> _Result:
     if result.valid:
         return dict(app, liveStatus="current")
     code = result.refusals[0].code
-    if code == "obsolete_capability_schema":
-        # The first stale pin can hide a later method version mismatch.
-        for block in definition["blocks"]:
-            if ref := block["methodRef"]:
-                entry = catalogue.methods.get(ref["methodId"])
-                actual = (entry.verification_status, entry.method_version) if entry else None
-                if actual != ("verified", ref["methodVersion"]):
-                    return dict(app, liveStatus="unverified_migration_required")
-        return dict(app, liveStatus=code, migrationPreview=result.migration_preview[0])
-    status = (
-        "unverified_migration_required" if code.startswith("method_") else "capability_unavailable"
-    )
+    status = code if code == "obsolete_capability_schema" else "capability_unavailable"
+    if any(r.code.startswith("method_") for r in result.refusals):
+        status = "unverified_migration_required"
+    if result.migration_preview:
+        app["migrationPreview"] = result.migration_preview[0]
     return dict(app, liveStatus=status)
 
 
@@ -375,6 +368,37 @@ def list_app_versions(host: Connection, app_id: str, **scope: Unpack[_Scope]) ->
             WHERE app_id = ? ORDER BY version"""
         rows = host.execute(sql, (app_id,)).fetchall()
     return [{"version": v, "definition": json.loads(body), "createdAt": at} for v, body, at in rows]
+
+
+def resolve_screen_app_ref(
+    host: Connection, screens: Store, screen_id: str, **scope: Unpack[_Scope]
+) -> dict[str, object] | None:
+    """Read a projected screen attachment under the viewer's current app access."""
+    from deploy_workflow.iq import app_sharing
+
+    _resolve_authority(scope)
+    ref = screens.get_app_ref(screen_id)
+    if ref is None:
+        return None
+    with nullcontext() if host.in_transaction else _read_snapshot(host):
+        sql = """SELECT app_id FROM app_screen_refs WHERE screen_id=:screenId AND owner_id=:owner
+            AND ref_token=:refToken AND projected_version=:appVersion
+            AND projection_seq=:projectionSeq AND projection_state='projected'"""
+        row = host.execute(sql, ref).fetchone()
+        if row is None:
+            return {"status": "unavailable"}
+        try:
+            app = app_sharing.open_shared_or_owned_app(host, row[0], **scope)
+        except (AppNotFound, AppForbidden):
+            return {"status": "unavailable"}
+    return {
+        "status": "resolved",
+        "appId": app["appId"],
+        "version": app["version"],
+        "refToken": ref["refToken"],
+        "liveStatus": app["liveStatus"],
+        "accessRole": app["accessRole"],
+    }
 
 
 def _claim_state(host: Connection, result: _Result) -> str | None:

@@ -18,7 +18,7 @@ import sqlite3
 import unicodedata
 import uuid
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from contextlib import AbstractContextManager, ExitStack, contextmanager
+from contextlib import AbstractContextManager, ExitStack, closing, contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
@@ -607,6 +607,18 @@ class Store:
             raise Missing("no such screen")
         item = _public(row, account, schema=schema, project_v1=project_v1)
         return _save_projection(row, item, self.save_journal.generation())
+
+    def get_app_ref(self, screen_id: str) -> dict[str, object] | None:
+        if not self._path.exists():
+            return None
+        uri = f"{self._path.absolute().as_uri()}?mode=ro"
+        sql = """SELECT screen_id AS screenId, owner, ref_token AS refToken,
+            app_version AS appVersion, projection_seq AS projectionSeq, updated_at AS updatedAt
+            FROM screen_app_refs WHERE screen_id = ?"""
+        with closing(sqlite3.connect(uri, uri=True, timeout=_BUSY_SECONDS)) as db:
+            db.row_factory = sqlite3.Row
+            row = db.execute(sql, (screen_id,)).fetchone()
+        return dict(row) if row is not None else None
 
     @staticmethod
     def _visible(db: sqlite3.Connection, account: int, screen_id: str) -> sqlite3.Row:

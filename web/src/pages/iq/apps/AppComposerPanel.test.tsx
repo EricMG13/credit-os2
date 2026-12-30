@@ -36,8 +36,11 @@ const previewReply = (restricted: boolean) => ({
     : { completionStatus: "complete", completionLabel: "Complete", blocks: [src, cmp] }),
 });
 
-function setup() {
+function setup(redacted = false) {
   const requests: { path: string; body: unknown }[] = [];
+  const opened = redacted
+    ? { ...definition, blocks: [{ ...srcBlock, capabilityPin: { unavailable: true } }, cmpBlock] }
+    : definition;
   vi.stubGlobal("fetch", (path: string, init?: RequestInit) => {
     const body = typeof init?.body === "string" ? (JSON.parse(init.body) as unknown) : undefined;
     requests.push({ path, body });
@@ -46,7 +49,11 @@ function setup() {
     const replies: Record<string, unknown> = {
       [CATALOGUE]: catalogue,
       [APPS]: body ? { ...saved, appId: "new-review" } : { apps: [saved] },
-      [APP]: { ...saved, definition, liveStatus: "current" },
+      [APP]: {
+        ...saved,
+        definition: opened,
+        liveStatus: redacted ? "capability_unavailable" : "current",
+      },
       [`${APP}/versions`]: { ...saved, version: 2, rev: 2 },
       [`${APP}/screen-ref`]: { ...saved, version: 2, rev: 3 },
       [`${APPS}/preview`]: previewReply(restricted === true),
@@ -143,6 +150,23 @@ it("creates a new app from a live field", async () => {
   expect(await screen.findByText("Saved version 1.")).toBeVisible();
   const write = requests.find(({ body }) => body);
   expect(write).toMatchObject({ path: APPS, body: { appId: "new-review" } });
+});
+
+it("keeps the unavailable status after saving an edited redacted clone", async () => {
+  const { requests } = setup(true);
+  await openSaved();
+  fill("Title", "Edited clone");
+  click("Save version");
+  await screen.findByText("Saved version 2.");
+  const version = requests.find(({ path }) => path === `${APP}/versions`);
+  expect(version?.body).toMatchObject({
+    definition: {
+      title: "Edited clone",
+      blocks: [{ capabilityPin: { unavailable: true } }, cmpBlock],
+    },
+  });
+  click("Sharing & Versions");
+  expect(screen.getByText("capability_unavailable")).toBeVisible();
 });
 
 it("returns structured validation refusals", async () => {

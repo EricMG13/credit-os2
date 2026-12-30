@@ -89,6 +89,20 @@ def test_parser_and_graph(app: dict, catalogue: validator.AppCatalogue) -> None:
     _refuse(app, catalogue, "limit_exceeded")
 
 
+def test_comparison_includes_its_own_pin_dimension(app, catalogue):
+    cmp = app["blocks"][3]
+    cmp["inputBindings"].pop()
+    cmp["capabilityPin"] = app["blocks"][1]["capabilityPin"] | {
+        "fieldId": "lev_x",
+        "schemaSha256": _B,
+    }
+    assert _refuse(app, catalogue, "incompatible_dimension").path == "blocks[3]"
+    result = validator.validate_app_for_preview(app, catalogue)
+    assert [(r.code, r.path) for r in result.blocking_refusals] == [
+        ("incompatible_dimension", "blocks[3]")
+    ]
+
+
 def _refuse(app: dict, catalogue: validator.AppCatalogue, code: str) -> validator.ValidationRefusal:
     result = validator.validate_app_definition(app, catalogue)
     assert not result.valid and result.refusals[0].code == code
@@ -184,6 +198,12 @@ def test_catalogue_refusals(app: dict, catalogue: validator.AppCatalogue) -> Non
     preview = """{"connectorId":"conn_rv","fieldId":"oas_bps","pinnedVersion":1,"activeVersion":2,
   "pinnedSchemaSha256":"$a","activeSchemaSha256":"$c","fieldChanges":{"scale":["1","100"]}}"""
     assert result.migration_preview == (json.loads(preview.replace("$a", _A).replace("$c", _C)),)
+    method = replace(catalogue.methods["whats-changed"], method_version="MV-2")
+    both = replace(drift, methods={"whats-changed": method})
+    combined = validator.validate_app_definition(app, both)
+    expected_codes = {"obsolete_capability_schema", "method_unverified"}
+    assert {r.code for r in combined.refusals} == expected_codes
+    assert combined.migration_preview == result.migration_preview
     for name, version, status, available, code in (
         ("document-grid", "MV-1", "verified", False, "method_unavailable"),
         ("ll-2-loan-grid", "MV-1", "verified", False, "method_unavailable"),

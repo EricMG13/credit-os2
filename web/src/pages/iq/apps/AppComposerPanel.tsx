@@ -277,7 +277,14 @@ function Composer({ onRevalidate }: { onRevalidate: () => void }) {
           const receipt = saved
             ? await api.saveAppVersion(saved.appId, { ...body, expectedRev: saved.rev })
             : await api.createApp({ ...body, appId: read("appId") });
-          setSaved({ ...receipt, definition, liveStatus: "current" });
+          const hasUnavailable = blocks.some(
+            (block) => block.capabilityPin && "unavailable" in block.capabilityPin,
+          );
+          setSaved({
+            ...receipt,
+            definition,
+            liveStatus: hasUnavailable ? "capability_unavailable" : "current",
+          });
           if (!locks.current.pendingFocus) refreshApps();
           setMessage({ text: `Saved version ${String(receipt.version)}.` });
         } else if (saved && !edited) {

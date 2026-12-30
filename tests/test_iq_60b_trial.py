@@ -103,7 +103,9 @@ def test_ex_60b_07_reject_tampering_without_changing_results(run, change):
         submitted["prior_cells"]["L3"]["leverage"][change] = "altered"
     grid = run(**submitted)
     assert grid["bulkOfferAllowed"] is False and grid["recheckedCount"] == 0
-    assert grid["trialReceipt"] == initial["trialReceipt"]
+    assert (grid["trialReceipt"] != initial["trialReceipt"]) == any(
+        c["reused"] for c in _cells(grid)[:3]
+    )
     for cell, prior in zip(_cells(grid), _cells(initial), strict=True):
         assert "replacedPriorResultId" not in cell and cell | {"reused": prior["reused"]} == prior
     if change in ("receipt", "utf8"):
@@ -114,6 +116,19 @@ def test_prior_cell_reused_must_be_boolean(run):
     confirmation = _confirm(run())
     confirmation["prior_cells"]["L1"]["leverage"]["reused"] = "true"
     assert _error(run, app_store.AppRefused, **confirmation) == ("invalid_request", 422)
+
+
+@pytest.mark.parametrize("change", ["flip_reused", "omit_reused", "add_replacement"])
+def test_confirmation_requires_initial_cell_metadata(run, change):
+    confirmation = _confirm(run())
+    cell = confirmation["prior_cells"]["L1"]["leverage"]
+    if change == "flip_reused":
+        cell["reused"] = True
+    elif change == "omit_reused":
+        del cell["reused"]
+    else:
+        cell["replacedPriorResultId"] = "res-" + "0" * 16
+    assert run(**confirmation)["bulkOfferAllowed"] is False
 
 
 def test_ex_60b_07_receipt_binds_each_document_field(run, docs):
@@ -145,6 +160,15 @@ def test_ex_60b_08_selective_recheck(run, docs):
     assert new[1]["replacedPriorResultId"] == old[1]["resultId"]
     assert (new[1]["status"], new[1]["valueText"]) == ("found", "3.75x")
     assert new[3:] == old[3:]
+    assert run(**_confirm(grid))["bulkOfferAllowed"] is True
+    for replacement in (None, "res-" + "0" * 16):
+        confirmation = _confirm(grid)
+        changed = confirmation["prior_cells"]["L2"]["leverage"]
+        if replacement is None:
+            del changed["replacedPriorResultId"]
+        else:
+            changed["replacedPriorResultId"] = replacement
+        assert run(**confirmation)["bulkOfferAllowed"] is False
 
 
 @pytest.mark.parametrize(
@@ -161,6 +185,7 @@ def test_ex_60b_08_selective_recheck(run, docs):
         ("prior_cells", []),
         ("prior_cells", {"L\x00": {}}),
         ("prior_cells", {"L1": {"leverage": {"extra": True}}}),
+        ("prior_cells", {"L1": {"leverage": {"replacedPriorResultId": "res-invalid"}}}),
         *(("prior_cells", {"L1": {"leverage": {"valueText": v}}}) for v in ("\ud800", {}, [], 0)),
         pytest.param("definition", [_block("ctx", "context_selector", 0, "")], id="context-only"),
     ],

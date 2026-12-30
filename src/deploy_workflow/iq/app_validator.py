@@ -423,7 +423,34 @@ def _bind(block: _Object, path: str, ports: dict[str, _Port], catalogue: AppCata
     field = _pin(block["capabilityPin"], f"{path}.capabilityPin", catalogue, policy)
     if field is not None and output in _TABLE:
         dimensions.add(_dimensions(field))
+    _require(block["kind"] != "comparison" or len(dimensions) <= 1, "incompatible_dimension", path)
     ports[f"block:{block['blockId']}"] = output, dimensions if output in _TABLE else set()
+
+
+def _validate_blocks(
+    blocks: dict[str, _Object],
+    order: tuple[str, ...],
+    ports: dict[str, _Port],
+    catalogue: AppCatalogue,
+) -> tuple[tuple[ValidationRefusal, ...], tuple[_Object, ...]]:
+    paths = {name: f"blocks[{i}]" for i, name in enumerate(blocks)}
+    refusals: list[ValidationRefusal] = []
+    migrations: list[_Object] = []
+    for name in order:
+        block, path = blocks[name], paths[name]
+        try:
+            _bind(block, path, ports, catalogue)
+        except _Refused as error:
+            refusals.append(error.refusal)
+            if error.refusal.code != "obsolete_capability_schema":
+                break
+            migrations.extend(preview for preview in error.preview if preview not in migrations)
+            ports[f"block:{name}"] = BLOCK_PORT_CONTRACT[block["kind"]][1], set()
+        try:
+            _preview_method(block["methodRef"], f"{path}.methodRef", catalogue)
+        except _Refused as error:
+            refusals.append(error.refusal)
+    return tuple(refusals), tuple(migrations)
 
 
 def validate_app_definition(
@@ -436,20 +463,10 @@ def validate_app_definition(
         by_id = {block["blockId"]: block for block in blocks}
         unique = len(by_id) == len({b["order"] for b in blocks}) == len(blocks)
         _require(unique, "duplicate_identifier", "blocks")
-        paths = {block["blockId"]: f"blocks[{i}]" for i, block in enumerate(blocks)}
         order = _order(by_id)
-        for name in order:
-            block, path = by_id[name], paths[name]
-            _bind(block, path, ports, catalogue)
-            if (method := block["methodRef"]) is not None:
-                path = f"{path}.methodRef"
-                ref = _closed(method, path, methodId=str, methodVersion=str)
-                entry = catalogue.methods.get(ref["methodId"])
-                if entry is None or not entry.available or entry.verification_status == "held":
-                    raise _Refused("method_unavailable", path)
-                _require(entry.verification_status != "revoked", "method_revoked", path)
-                verified = (entry.verification_status, entry.method_version)
-                _require(verified == ("verified", ref["methodVersion"]), "method_unverified", path)
+        refusals, migrations = _validate_blocks(by_id, order, ports, catalogue)
+        if refusals:
+            return ValidationResult(False, (), {}, (), refusals, migrations)
         pins = tuple(dict(pin) for b in blocks if (pin := b["capabilityPin"]) is not None)
         hashes = compute_block_dependency_hashes(app, input_revisions)
         return ValidationResult(True, order, hashes, pins, (), ())
@@ -494,6 +511,11 @@ def _preview_blocks(
             )
             if field is not None and output in _TABLE:
                 dimensions.add(_dimensions(field))
+            _require(
+                block["kind"] != "comparison" or len(dimensions) <= 1,
+                "incompatible_dimension",
+                path,
+            )
         except _Refused as error:
             if error.refusal.code == "capability_unavailable":
                 unavailable.add(name)

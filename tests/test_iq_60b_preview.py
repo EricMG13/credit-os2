@@ -195,6 +195,14 @@ def test_invalid_blocks_refuse_before_observations(host, app, code):
     assert not any("connector_observations" in sql for sql in statements)
 
 
+def test_edited_redacted_clone_previews_as_unavailable(host, app):
+    app["blocks"][1]["capabilityPin"] = {"unavailable": True}
+    host.execute("PRAGMA query_only = ON")
+    redacted = _preview(host, definition=app | {"title": "Edited clone"})
+    assert redacted["completionStatus"] == "incomplete" and redacted["modelCalls"] == 0
+    assert redacted["blocks"][1] == redacted["blocks"][3] == UNAVAILABLE
+
+
 def test_reserved_ids_and_authority(host, app):
     for key in ("validate", "preview", "trial-grid"):
         raises(AppRefused, _save, host, app_id=key, definition=app).match("^invalid_app_id$")

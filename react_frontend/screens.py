@@ -39,6 +39,7 @@ from deploy_workflow.coverage_vocabulary import fields
 from deploy_workflow.cp2_scorecard import FACTORS
 from deploy_workflow.credit_os import library_store
 from deploy_workflow.credit_os.handoff_fields import PLAIN_AMOUNT
+from deploy_workflow.iq import app_store
 from deploy_workflow.iq.selections import SelectionStore
 from deploy_workflow.signal import issuer_view, issuers
 from deploy_workflow.signal import store as signal_store
@@ -1544,6 +1545,32 @@ def _create_screen(
     return http_base.Reply(200, created)
 
 
+def _attached_app(
+    handler: http_base.Handler, store: store_mod.Store, actor: account_store.Account, screen_id: str
+) -> dict[str, object] | None:
+    unavailable: dict[str, object] = {"status": "unavailable"}
+    try:
+        if store.get_app_ref(screen_id) is None:
+            return None
+        routes = getattr(handler, "_routes", None)
+        host = getattr(routes, "host_private_dir", None)
+        if not isinstance(host, Path) or getattr(routes, "preview", False):
+            return unavailable
+        root = getattr(getattr(handler, "_layout", None), "root", None)
+        catalog = getattr(routes, "shared_catalog_dir", None)
+        outside = tuple(
+            p for p in (store.save_journal.folder, host, root, catalog) if isinstance(p, Path)
+        )
+        authority = read_authority(outside=outside)
+        with closing(open_host_private(host, shared_root=root, read_only=True)) as db:
+            return app_store.resolve_screen_app_ref(
+                db, store, screen_id, actor=actor, authority=authority, now=authority.now
+            )
+    except (app_store.AppError, StorageError, sqlite3.Error, OSError) as error:
+        _LOGGER.warning("Screen app attachment unavailable (%s)", type(error).__name__)
+        return unavailable
+
+
 def _individual_reply(
     handler: http_base.Handler,
     store: store_mod.Store,
@@ -1556,6 +1583,8 @@ def _individual_reply(
         raise http_base.refuse(404, "no such screen")
     if handler.command == "GET":
         found = _get_screen(store, request, screen_id)
+        if (attachment := _attached_app(handler, store, account, screen_id)) is not None:
+            found["attachedApp"] = attachment
         return http_base.Reply(200, found)
     if handler.command == "PUT":
         updated = _update_screen(handler, store, request, screen_id, admin)

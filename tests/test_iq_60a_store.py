@@ -14,15 +14,17 @@ import test_iq_60a_catalogue as fixture
 from test_ae8_storage_isolation_backup_answer_key import _make_nine, _rows, _zones
 from test_iq_50a_schema_migration import _write_authority
 from test_iq_60a_catalogue import BOB, NOW, app, host
+from test_iq_60a_routes import APPS, ITEM, Live, live
 from test_iq_60a_schema_migration import _seed_screens
 
 from deploy_workflow.accounts.screens import Store
 from deploy_workflow.iq import app_store as store
 from deploy_workflow.storage_core import external_authority
 from deploy_workflow.storage_core.host_private import open_host_private
+from react_frontend.screens import PREFIX
 from tools import backup_stores
 
-__all__ = ["app", "host"]
+__all__ = ["app", "host", "live"]
 SCOPE = {"actor": fixture.ALICE, "authority": fixture.AUTH, "now": NOW}
 A, B = "rv_app_1", "rv_app_2"
 COUNTER = "SELECT value FROM schema_meta WHERE key='app_projection_seq'"
@@ -137,6 +139,63 @@ def _claims(db):
 
 def _interrupt():
     raise InterruptedError
+
+
+def test_attached_app_requires_projected_fence_and_viewer_access(host, app, tmp_path):
+    screens = _screens(tmp_path)
+    resolve = partial(store.resolve_screen_app_ref, host, screens, "screen_1")
+    assert resolve(**SCOPE) is None
+    _create(host, app)
+    token = _project(host, screens)["refToken"]
+    expected = {
+        "status": "resolved",
+        "appId": A,
+        "version": 1,
+        "refToken": token,
+        "liveStatus": "current",
+        "accessRole": "owner",
+    }
+    assert resolve(**SCOPE) == expected
+    unavailable = {"status": "unavailable"}
+    assert resolve(**(SCOPE | {"actor": BOB})) == unavailable
+    update = "UPDATE app_screen_refs SET projection_state=?, projection_seq=?"
+    for state, seq in (("pending", 1), ("invalidated", 1), ("projected", 2)):
+        with host:
+            host.execute(update, (state, seq))
+        writes = host.total_changes
+        assert resolve(**SCOPE) == unavailable
+        assert host.total_changes == writes
+
+
+def test_screen_get_resolves_live_attachment(live: Live, host, app, monkeypatch):
+    screens = Store(live.accounts)
+    screen_id = "screen1"
+    with screens._write() as db:
+        screens._insert(db, screen_id, live.owner_id, {"shared": False, "deskDefault": False}, NOW)
+    path = f"{PREFIX}/{screen_id}"
+    status, screen = live.call("GET", path)
+    assert status == 200 and "attachedApp" not in screen
+    draft = {"appId": A, "definition": app, "operationId": "create"}
+    assert live.call("POST", APPS, draft)[0] == 201
+    body = {"screenId": screen_id, "expectedRev": 1, "operationId": "attach"}
+    status, receipt = live.call("POST", f"{ITEM}/screen-ref", body)
+    assert status == 200
+    attached = {
+        "status": "resolved",
+        "appId": A,
+        "version": 1,
+        "refToken": receipt["refToken"],
+        "liveStatus": "current",
+        "accessRole": "owner",
+    }
+    assert live.call("GET", path) == (200, screen | {"attachedApp": attached})
+    unavailable = 200, screen | {"attachedApp": {"status": "unavailable"}}
+    with monkeypatch.context() as patch:
+        patch.delenv(external_authority.AUTHORITY_ENV)
+        assert live.call("GET", path) == unavailable
+    with host:
+        host.execute("UPDATE app_screen_refs SET projection_state='invalidated'")
+    assert live.call("GET", path) == unavailable
 
 
 @pytest.mark.parametrize("hook", ["before_screen_write", "after_screen_write"])
@@ -264,6 +323,10 @@ def test_restore_replays_and_fence(app, tmp_path):
     with closing(open_host_private(drill.private_dir)) as db:
         assert db.execute(COUNTER).fetchone() == ("2",)
         assert _claims(db) == [(A, 1, "invalidated"), (A, 2, "invalidated")]
+        scope = SCOPE | {"authority": current}
+        assert store.resolve_screen_app_ref(db, restored, "screen_1", **scope) == {
+            "status": "unavailable"
+        }
         assert db.execute("SELECT invalidation_seq FROM app_state").fetchall() == [(1,), (1,)]
         status = "SELECT status FROM connector_state WHERE connector_id='retired'"
         assert db.execute(status).fetchone() == ("retired",)
@@ -273,6 +336,5 @@ def test_restore_replays_and_fence(app, tmp_path):
         result = project(operation_id="fresh", expected_rev=3)
         assert _refs(restored)[0][2:5] == (result["refToken"], 1, 3)
         assert db.execute(COUNTER).fetchone() == ("3",)
-        scope = SCOPE | {"authority": current}
         for key in (A, "priv_app"):
             assert store.get_app(db, key, **scope)["liveStatus"] == "capability_unavailable"

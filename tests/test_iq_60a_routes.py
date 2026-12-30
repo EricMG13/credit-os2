@@ -234,10 +234,16 @@ def test_live_drift_over_http(live: Live, host: Connection, app: dict) -> None:
     assert result["migrationPreview"] == expected and result["definition"] == app
     with host:
         host.execute(METHOD, ("MV-2", "verified", STAMP))
-    for block in app["blocks"][1:3]:
-        block["capabilityPin"].update(descriptorVersion=2, schemaSha256="c" * 64)
-    assert live.call("POST", VALIDATE, app)[1]["refusals"][0]["code"] == "method_unverified"
-    assert live.call("GET", ITEM)[1]["liveStatus"] == "unverified_migration_required"
+    status, result = live.call("POST", VALIDATE, app)
+    assert status == 422
+    assert {r["code"] for r in result["refusals"]} == {
+        "obsolete_capability_schema",
+        "method_unverified",
+    }
+    assert result["migrationPreview"] == expected
+    status, result = live.call("GET", ITEM)
+    assert status == 200 and result["liveStatus"] == "unverified_migration_required"
+    assert result["migrationPreview"] == expected and result["definition"] == app
 
 
 def test_private_connector_refusals_are_byte_identical(live: Live, host: Connection, app: dict):
