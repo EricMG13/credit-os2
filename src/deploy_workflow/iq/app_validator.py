@@ -134,10 +134,11 @@ _EXECUTABLE = re.compile(
 _DESK_WORDS = ("(?:peer", "3y", "dm|peer", "basis|dm", "vs", "peer|rv", "signal)")
 _DESK = re.compile(r"[\s_.\-/]*".join(_DESK_WORDS) + r"|rv\.")
 _PATH = r"/(?:users|home|etc|var|private)/|c:[/\\]|\\\\|(?:file|https?|ftp|s3)://|%2e%2e|\.\.[/\\]"
-_SECRET = (
+_CREDENTIAL_LEAK_RE = (
     r"-----begin|(?<![a-z0-9])(?:sk-|bearer |ghp_|akia|xoxb-|eyj|api_key|"
     r"(?:secret|token|password)\s*=)"
 )
+_SECRET = _CREDENTIAL_LEAK_RE  # Used by app_catalogue's metadata filter.
 _SQL = re.compile(
     r"""\b(?:insert into|delete from|drop table|union select|pragma |attach[\s'"]|"""
     r"alter table|create table)"
@@ -246,7 +247,7 @@ def _scan(definition: object, catalogue: AppCatalogue) -> None:
                 _require(not (script or returns or _EXECUTABLE.search(form)), _EXECUTABLE_FORBIDDEN)
                 (browser_forms if browser else values).add(form)
     names = {" ".join(_canonical(n).casefold().split()) for n in catalogue.credential_binding_names}
-    secrets = re.compile("|".join([_SECRET, *map(re.escape, names - {""})]))
+    secrets = re.compile("|".join([_CREDENTIAL_LEAK_RE, *map(re.escape, names - {""})]))
     _require(not any(map(_DESK.search, values)), "desk_field_forbidden")
     has_path = any(map(re.compile(_PATH).search, values | browser_forms))
     _require(not (has_path or any(map(secrets.search, values))), "path_or_secret_forbidden")

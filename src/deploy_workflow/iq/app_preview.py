@@ -384,8 +384,7 @@ def preview_app(
         )
         refusals, migrations = checked.blocking_refusals, checked.migration_previews
         if not (refusals or migrations):
-            assert isinstance(definition, dict)
-            return _run(definition, checked, access, bound)
+            return _run(app_store._require_object(definition), checked, access, bound)
         if app_id is None:
             code = refusals[0].code if refusals else "obsolete_capability_schema"
             raise app_store.AppRefused(code)

@@ -81,10 +81,7 @@ export type StarterTemplate = MethodRef &
     heldClauses: string[];
     qualificationStatus: "verified" | "unverified_requalification_required";
   };
-export type QualificationExample = Record<
-  "templateId" | "title" | "methodId" | "heldReason",
-  string
-> & {
+type QualificationExample = Record<"templateId" | "title" | "methodId" | "heldReason", string> & {
   status: "unavailable_held";
   activationAllowed: boolean;
   safeAlternative: { templateId: string; mode: string; label: string };
@@ -109,7 +106,7 @@ type ValidApp = {
   capabilityPins: CapabilityPin[];
 };
 type InvalidApp = MigrationInfo & { valid: false; refusals: ValidationRefusal[] };
-export type PreviewBindings = {
+type PreviewBindings = {
   issuers: string[];
   period: string | null;
   cutoffDate: string | null;
@@ -209,10 +206,6 @@ export const shareApp = (
   request<Omit<AppShare, "revokedReason">>(sharesPath(appId), json("POST", body)).then(
     (share): AppShare => ({ ...share, revokedReason: null }),
   );
-export const confirmShareVersion = (
-  appId: string,
-  body: RosterRequest & { shareId: string; targetVersion: number },
-) => request<AppShare>(sharesPath(appId), json("POST", body));
 export const revokeAppShare = (appId: string, shareId: string) =>
   request<AppShare>(`${sharesPath(appId)}/${encodeURIComponent(shareId)}/revoke`, json("POST", {}));
 export const cloneApp = (appId: string, body: { newAppId: string; operationId: string }) =>
@@ -232,8 +225,6 @@ export const saveAppVersion = (appId: string, body: DefinitionRequest & WriteReq
   call<AppReceipt>(`${appPath(appId)}/versions`, json("POST", body));
 export const rollbackApp = (appId: string, body: WriteRequest & { targetVersion: number }) =>
   call<AppReceipt>(`${appPath(appId)}/rollback-pointer`, json("POST", body));
-export const archiveApp = (appId: string, body: WriteRequest) =>
-  call<AppReceipt>(`${appPath(appId)}/archive`, json("POST", body));
 export const attachScreenRef = (appId: string, body: WriteRequest & { screenId: string }) =>
   call<ScreenReceipt>(`${appPath(appId)}/screen-ref`, json("POST", body));
 export const previewApp = (body: PreviewAppRequest) =>

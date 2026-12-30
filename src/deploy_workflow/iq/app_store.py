@@ -81,9 +81,25 @@ type _Action = Literal["create", "save_version", "rollback_pointer", "archive"]
 type _Version = tuple[str, int]
 _MAX_INT = (1 << 63) - 1
 _REDACTED = "__unavailable__"
-_MATCH = """app_id=:appId AND screen_id=:screenId AND ref_token=:refToken
-    AND projected_version=:version AND projection_seq=:projectionSeq"""
 _SCREEN_OWNER = "SELECT 1 FROM screens WHERE id = ? AND owner = ?"
+
+
+def _require_object(value: object) -> _Object:
+    if not isinstance(value, dict):
+        raise TypeError("definition must be a mapping")
+    return value
+
+
+def _require_row(row: Row | None) -> Row:
+    if row is None:
+        raise AppNotFound()
+    return row
+
+
+def _require_result(result: _Result | None) -> _Result:
+    if result is None:
+        raise AppConflict("projection_missing")
+    return result
 
 
 def _resolve_authority(scope: _Scope) -> None:
@@ -217,8 +233,7 @@ def _save(
         raise AppRefused("invalid_json") from error
     if not result.valid:
         raise AppRefused(result.refusals[0].code, result)
-    assert isinstance(definition, dict)
-    _insert_definition(host, key, definition, catalogue, scope)
+    _insert_definition(host, key, _require_object(definition), catalogue, scope)
 
 
 def _insert_definition(
@@ -263,8 +278,7 @@ def _create_app_in_tx(
     if redacted is None:
         _save(host, (key, 1), value, req)
     else:
-        assert isinstance(value, dict)
-        _insert_definition(host, (key, 1), value, redacted, req)
+        _insert_definition(host, (key, 1), _require_object(value), redacted, req)
     sql = """INSERT INTO app_state (app_id, owner_id, active_version, status, updated_at)
         VALUES (?, ?, 1, 'private', ?)"""
     host.execute(sql, (key, req["actor"].id, req["now"].isoformat()))
@@ -276,8 +290,7 @@ def _change(host: Connection, key: str, action: _Action, value: object, req: _Wr
     with write_transaction(host):
         if action == "create":
             return _create_app_in_tx(host, key, value, req)
-        row = _owned(host, key, req["actor"])
-        assert row is not None
+        row = _require_row(_owned(host, key, req["actor"]))
         if action == "rollback_pointer":
             _active(row)
         digest, replay = _operation(host, key, action, value, req)
@@ -323,8 +336,7 @@ def archive_app(host: Connection, app_id: str, **request: Unpack[_Write]) -> _Re
 def get_app(host: Connection, app_id: str, **scope: Unpack[_Scope]) -> _Result:
     _resolve_authority(scope)
     with nullcontext() if host.in_transaction else _read_snapshot(host):
-        row = _owned(host, app_id, scope["actor"])
-        assert row is not None
+        row = _require_row(_owned(host, app_id, scope["actor"]))
         version = row["active_version"]
         sql = "SELECT definition_json FROM app_definitions WHERE app_id = ? AND version = ?"
         definition = json.loads(host.execute(sql, (app_id, version)).fetchone()[0])
@@ -411,7 +423,9 @@ def resolve_screen_app_ref(
 
 
 def _claim_state(host: Connection, result: _Result) -> str | None:
-    sql = "SELECT projection_state FROM app_screen_refs WHERE " + _MATCH
+    sql = """SELECT projection_state FROM app_screen_refs
+        WHERE app_id=:appId AND screen_id=:screenId AND ref_token=:refToken
+        AND projected_version=:version AND projection_seq=:projectionSeq"""
     match = host.execute(sql, result).fetchone()
     return str(match[0]) if match is not None else None
 
@@ -419,8 +433,7 @@ def _claim_state(host: Connection, result: _Result) -> str | None:
 def _projection(
     host: Connection, key: str, request: _Projection, *, phase: Literal["check", "miss", "claim"]
 ) -> tuple[_Result | None, str | None]:
-    row = _owned(host, key, request["actor"])
-    assert row is not None
+    row = _require_row(_owned(host, key, request["actor"]))
     _active(row)
     action, screen = "project_screen_ref", request["screen_id"]
     digest, result = _operation(host, key, action, screen, request)
@@ -498,7 +511,7 @@ def project_screen_app_ref(
         with write_transaction(host) if owned_screen else _read_snapshot(host):
             phase: Literal["claim", "miss"] = "claim" if owned_screen else "miss"
             result, state = _projection(host, app_id, request, phase=phase)
-    assert result is not None
+    result = _require_result(result)
     if state == "pending":
         at = request["now"].isoformat()
         if before := request.get("before_screen_write"):
@@ -507,8 +520,10 @@ def project_screen_app_ref(
         if exists and (after := request.get("after_screen_write")):
             after()
         with write_transaction(host):
-            sql = f"""UPDATE app_screen_refs SET projection_state=:target, updated_at=:at
-                WHERE {_MATCH} AND projection_state='pending'"""
+            sql = """UPDATE app_screen_refs SET projection_state=:target, updated_at=:at
+                WHERE app_id=:appId AND screen_id=:screenId AND ref_token=:refToken
+                AND projected_version=:version AND projection_seq=:projectionSeq
+                AND projection_state='pending'"""
             target = "projected" if exists else "invalidated"
             if host.execute(sql, dict(result, target=target, at=at)).rowcount != 1 and exists:
                 if _claim_state(host, result) != "projected":
