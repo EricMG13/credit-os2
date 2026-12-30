@@ -70,6 +70,32 @@ def test_unverified_context_holds_with_the_library_sentence() -> None:
     assert analysis_projection.published_run_hold({}) is None
 
 
+def test_pre_migration_record_preserves_stored_deal_hold(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(analysis_projection, "RELEASE_PRIMARY_DEALS", True)
+    assert analysis_projection.published_run_hold({"deal_hold": HOLD}) == HOLD
+    assert analysis_projection.published_run_hold({"analysis": {"deal_hold": HOLD}}) == HOLD
+    assert analysis_projection.published_run_hold({"deal_hold": "   "}) is None
+    nested = {"deal_hold": "   ", "analysis": {"deal_hold": HOLD}}
+    assert analysis_projection.published_run_hold(nested) == HOLD
+
+    for legacy in (
+        {"case_kind": "public", "deal_hold": HOLD},
+        {"case_kind": "synthetic", "analysis": {"deal_hold": HOLD}},
+        {"run_type": "", "deal_hold": HOLD},
+        {"run_type": "   ", "analysis": {"deal_hold": HOLD}},
+        {"run_type": None, "case_kind": "synthetic", "deal_hold": HOLD},
+        {"run_type": 1, "analysis": {"deal_hold": HOLD}},
+    ):
+        assert analysis_projection.published_run_hold(legacy) == HOLD
+    secondary = {"run_type": "secondary", "case_kind": "real", "deal_hold": HOLD}
+    assert analysis_projection.published_run_hold(secondary) is None
+
+    migrated = {"run_type": "primary", "case_kind": "synthetic", "deal_hold": HOLD}
+    assert analysis_projection.published_run_hold(migrated) is None
+    monkeypatch.setattr(analysis_projection, "RELEASE_PRIMARY_DEALS", False)
+    assert analysis_projection.published_run_hold(migrated) == HOLD
+
+
 def _mark(layout: Any, **fields: Any) -> None:
     path = layout.engine / "library" / "data.js"
     prefix = "window.CREDIT_OS_DATA="
@@ -103,6 +129,20 @@ def _held(row: dict[str, Any]) -> None:
     assert [row[name] for name in SCORED] == [None] * len(SCORED)
     assert row["status"] == "blank"
     assert row["statusReason"] == HOLD and row["dealHold"] == HOLD
+
+
+@pytest.mark.parametrize("metadata", [{}, {"case_kind": "synthetic"}])
+def test_pre_migration_held_run_stays_held_in_coverage(
+    request: pytest.FixtureRequest,
+    monkeypatch: pytest.MonkeyPatch,
+    metadata: dict[str, str],
+) -> None:
+    case: StandingCase = request.getfixturevalue("standing_case")
+    _mark(case[0], deal_hold=HOLD, **metadata)
+    cache = _JsonCache()
+    for released in (False, True):
+        monkeypatch.setattr(analysis_projection, "RELEASE_PRIMARY_DEALS", released)
+        _held(_issuer(case, cache))
 
 
 @pytest.mark.parametrize("case_kind", CASE_KINDS)

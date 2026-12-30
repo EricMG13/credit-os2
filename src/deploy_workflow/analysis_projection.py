@@ -269,10 +269,22 @@ def new_issue_hold(run_type: object, case_kind: object) -> str | None:
 def published_run_hold(run: Mapping[str, Any]) -> str | None:
     """The hold for a published run record, from facts the publisher took from its context.
 
-    A record from before those facts were published carries none and is not held."""
+    A pre-migration record without a non-blank run type preserves any stored deal_hold."""
     if run.get("contextUnverified") is True:
         return UNVERIFIED_DEAL
-    return new_issue_hold(run.get("run_type"), run.get("case_kind"))
+    run_type, case_kind = run.get("run_type"), run.get("case_kind")
+    if isinstance(run_type, str) and run_type.strip():
+        return new_issue_hold(run_type, case_kind)
+    if isinstance(stored := run.get("deal_hold"), str) and stored.strip():
+        return stored
+    analysis = run.get("analysis")
+    if (
+        isinstance(analysis, Mapping)
+        and isinstance(nested := analysis.get("deal_hold"), str)
+        and nested.strip()
+    ):
+        return nested
+    return None
 
 
 def project_analysis(inputs: SealedInputs, handoffs: Mapping[str, bytes]) -> dict[str, object]:
