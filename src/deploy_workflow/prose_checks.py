@@ -3175,7 +3175,7 @@ def _contradicts_figure(figure: _Figure, other: _Figure) -> bool:
     dropped_scale = (
         raw
         and not scaled
-        and (_fig_scale(figure) is None) != (_fig_scale(other) is None)
+        and _fig_scale(figure) != _fig_scale(other)
         and fig_unit == other_unit == "amount"
     )
     return (

@@ -3225,15 +3225,15 @@ _OCR_SYM_CCY = rf"(?:[$€£¥₹\uffe5]|(?:[A-Za-z]{{1,3}})\$)(?:{_OCR_SCALE_SF
 _OCR_UNIT = re.compile(
     rf"^(?:%|pct|pp|bps?|basis|points?|percentage|x|times|{_OCR_SCALE_SFX}|"
     r"thousand|million|billion|trillion|years?|yrs?|months?|mos?|days?|notches?|"
-    rf"percent|turns?|pts?|p\.a\.?|dollars?|euros?|pounds?|sfr|fr\.?|{_OCR_ISO_TOK})$",
+    rf"percent|turns?|pts?|p\.a\.?|dollars?|euros?|pounds?|(?-i:SFr|Fr\.?)|{_OCR_ISO_TOK})$",
     re.IGNORECASE,
 )
 _OCR_CCY = re.compile(rf"^(?:[-+\u2212\u2013\u2014]|{_OCR_SYM_CCY})$", re.IGNORECASE)
 _OCR_FRACTION = re.compile(r"^\d+/\d+%?$")
 _OCR_QUARTER_TYPO = re.compile(r"^(?:o|qo)([1-4])$", re.IGNORECASE)
 _OCR_HEADER_UNIT_CUE = re.compile(
-    rf"\(\s*(?:in\s+)?(?:%|x|bps|years?|months?|{_OCR_SYM_CCY}|{_OCR_ISO_TOK}"
-    rf"(?:\s+(?:{_OCR_SCALE_SFX}|(?:thousand|million|billion|trillion)s?))?)\s*\)"
+    rf"\(\s*(?:in\s+)?(?:%|x|bps|years?|months?|(?:{_OCR_SYM_CCY}|{_OCR_ISO_TOK})"
+    rf"(?:\s+(?:in\s+)?(?:{_OCR_SCALE_SFX}|(?:thousand|million|billion|trillion)s?))?)\s*\)"
     r"|\b(?:leverage|ebitda|coupon|tenor|margin|spread|yield|capex|revenue|debt|fcf"
     r"|dscr|ltv|interest\s+coverage|multiple|cash|liquidity|net\s+sales"
     r"|operating\s+profit|net\s+income|tier)\b",
@@ -3249,7 +3249,7 @@ _INVENTORY_BASIS_RE = re.compile(r"^\s*\*{0,2}basis\s*:", re.IGNORECASE)
 _INVENTORY_FINANCIAL_RE = re.compile(
     rf"(?:{_OCR_SYM_CCY}\s*[-\u2212]?\d|\d\s*{_OCR_SYM_CCY}"
     rf"|(?:^|[^A-Za-z]){_OCR_ISO_TOK}\s*[-\u2212]?\d|\d\s*{_OCR_ISO_TOK}(?![A-Za-z])"
-    rf"|\b(?:sfr|fr\.?)\s*[-\u2212]?\d|\d\s*(?:sfr|fr\.?)(?![A-Za-z])|\d\s*%"
+    rf"|\b(?-i:SFr|Fr\.?)\s*[-\u2212]?\d|\d\s*(?-i:SFr|Fr\.?)(?![A-Za-z])|\d\s*%"
     r"|\d\s*(?:pct|percent|bps?|basis\s+points?|x|times|dollars?|euros?|pounds?"
     r"|(?-i:m)|b|k|tn|mln|mio|bln|mm|mn|bn|thousand|million|billion|trillion)\b"
     r"|\bbps\b|\d{1,3}(?:,\d{3})+|\d+\.\d+)",
@@ -3433,12 +3433,13 @@ def _update_ocr_headings(line: str, headings: dict[int, str]) -> None:
 
 
 def _is_inventory_row(cells: Sequence[str], headings: Mapping[int, str]) -> bool:
-    if (
-        headings.get(2, "") != "findings"
-        or headings.get(3, "") not in _INVENTORY_H3_CF
-        or any(lvl in headings for lvl in (4, 5, 6))
-        or len(cells) < 2
-    ):
+    h3, h4 = headings.get(3, ""), headings.get(4, "")
+    valid_heading = (h3 in _INVENTORY_H3_CF and not any(k in headings for k in (4, 5, 6))) or (
+        h3.startswith("analytical appendix")
+        and h4 == "search and disconfirmation record"
+        and not any(k in headings for k in (5, 6))
+    )
+    if headings.get(2, "") != "findings" or len(cells) < 2 or not valid_heading:
         return False
     first = cells[0].strip()
     is_inv = (

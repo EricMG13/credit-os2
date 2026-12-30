@@ -1688,6 +1688,8 @@ def test_lead_refuses_bypasses_contradictions_fences_and_cross_table_bleed() -> 
     cases = [("Cover was 6.4x.", "Leverage rose 1.0x.", tail) for tail in tails]
     de = f"### T1\n{_tbl('| D | EUR 1,249m |')}"
     lf, cu = f"### T1\n{_tbl('| F | 1.24% |')}", f"### T1\n{_tbl('| C | -USD 100m |')}"
+    sf = (("USD 1.25bn", "USD 1.25 million"), ("USD 1.2bn", "USD 1.24 million"))
+    cases += [(f"Debt {a}.", f"Debt {b}.", f"### T1\n{_tbl(f'| D | {a} |')}") for a, b in sf]
     cases += [("Debt was EUR 1.25bn.", f"Debt was USD {v}.", de) for v in ("1,249m", bn)]
     cases += [("Leverage was 1.2%.", f"Leverage was 1.24{u}.", lf) for u in ("x", "bn")]
     cases += [("FCF was -USD 100.", f"FCF was USD {v} million.", cu) for v in ("100", "100.4")]
@@ -1716,15 +1718,12 @@ def test_lead_table_backing_flushes_units_between_separate_tables() -> None:
     t2_mix = "### T1.2\n| M | Value |\n| --- | --- |\n| Debt | 486m |\n| Cash | EUR 10m |\n\n"
     t2_bare = "### T1.2\n| M | Value |\n| --- | --- |\n| Debt | 486m |\n\n"
     t2_pct = sec("### T1.2", "Margin (%)", "EBITDA margin | 25")
-    t2_usd = sec("### T1.2", "Value (USD million)")
-    calc = sec("## Calculations", "Value (EUR million)")
+    p12 = sec("### T1.1", "Page", "Note | 12") + sec("### T1.2", "Value (USD million)")
     e, u = "Debt stood at EUR 486mm.", "Debt stood at USD 486mm."
-    checks = [(u, t1 + t2_eur, False), (e, t1 + t2_eur, True), (e, t2_eurm, True)]
+    checks = [(u, t1 + t2_eur, False), (e, t1 + t2_eur, True), (e, t2_eurm, True), (u, p12, True)]
     checks += [(e, t2_unit, True), (u, t2_eurm, False), (e, t2_mix, False), (e, t2_bare, False)]
-    checks += [("EBITDA margin was USD 25mm.", t1 + t2_pct, False)]
-    checks += [("EBITDA margin was 25%.", t1 + t2_pct, True)]
-    checks += [("Debt was USD 486mm.", t1 + calc, False)]
-    checks += [(u, sec("### T1.1", "Page", "Note | 12") + t2_usd, True)]
+    checks += [(f"EBITDA margin was {x}.", t1 + t2_pct, x == "25%") for x in ("USD 25mm", "25%")]
+    checks += [("Debt was USD 486mm.", t1 + sec("## Calculations", "Value (EUR million)"), False)]
     for lead, tables, ok in checks:
         doc = f"{_LEAD_DOC}- Lead: {lead}\n  **Summary.** Leverage rose 1.0x.\n\n{tables}"
         assert (lead_issues("CP-1", doc) == ()) is ok
