@@ -295,12 +295,15 @@ def _ocr_failure(error: Exception, settings: OcrSettings | None) -> str:
 
 def _dpi_from_size(width_pt: float, height_pt: float) -> int:
     """300, or lower so that the longest rendered side is at most `OCR_MAX_PIXELS`."""
-    width = abs(float(width_pt))
-    height = abs(float(height_pt))
+    try:
+        width = abs(float(width_pt))
+        height = abs(float(height_pt))
+    except (TypeError, ValueError, OverflowError):
+        return 300
     if not (math.isfinite(width) and math.isfinite(height)):
         return 300
     longest = max(width, height)
-    return int(min(300, OCR_MAX_PIXELS * 72 / longest)) if longest > 0 else 300
+    return max(1, int(min(300, OCR_MAX_PIXELS * 72 / longest))) if longest > 0 else 300
 
 
 def _dpi(page: PageObject) -> int:
@@ -584,6 +587,17 @@ _ENCRYPTION_FALLBACK_LIMITATION = (
 )
 
 
+def _pdf_content_from_pypdfium2(
+    raw: bytes, settings: OcrSettings | None
+) -> Extraction | None:
+    fallback = extract_pdf_pages_and_sizes(raw)
+    if fallback is None:
+        return None
+    ocr = _Ocr(raw, settings) if settings is not None else _Ocr(raw)
+    with closing(ocr):
+        return _pdf_pages_from_fallback(fallback[0], fallback[1], ocr)
+
+
 def pdf_content(raw: bytes, settings: OcrSettings | None = None) -> Extraction:
     try:
         with pypdf_reader_context():
@@ -598,25 +612,33 @@ def pdf_content(raw: bytes, settings: OcrSettings | None = None) -> Extraction:
         if isinstance(error, (DependencyError, NotImplementedError)) and (
             is_pypdf_encryption_error(error)
         ):
-            fallback = extract_pdf_pages_and_sizes(raw)
-            if fallback is not None:
-                ocr = _Ocr(raw, settings) if settings is not None else _Ocr(raw)
-                with closing(ocr):
-                    return _pdf_pages_from_fallback(fallback[0], fallback[1], ocr)
+            extracted = _pdf_content_from_pypdfium2(raw, settings)
+            if extracted is not None:
+                return extracted
         raise_pypdf_error(error)
     ocr = _Ocr(raw, settings) if settings is not None else _Ocr(raw)
-    with closing(ocr):
-        return _pdf_pages(pages, ocr)
+    try:
+        with closing(ocr):
+            return _pdf_pages(pages, ocr)
+    except ValueError as error:
+        cause = error.__cause__
+        if isinstance(cause, (DependencyError, NotImplementedError)) and (
+            is_pypdf_encryption_error(cause)
+        ):
+            extracted = _pdf_content_from_pypdfium2(raw, settings)
+            if extracted is not None:
+                return extracted
+        raise
 
 
 def _ocr_pdf_targets(
     raw: bytes, pages: list[str]
-) -> list[PageObject] | list[tuple[float, float]] | None:
+) -> list[PageObject | tuple[float, float]] | None:
     try:
         with pypdf_reader_context():
             reader = PdfReader(io.BytesIO(raw))
         check_pypdf_encryption(reader)
-        objects = list(reader.pages)
+        objects: list[PageObject | tuple[float, float]] = list(reader.pages)
         if len(objects) != len(pages):
             raise ValueError(f"{len(objects)} pages, {len(pages)} read")
         return objects
@@ -634,7 +656,8 @@ def _ocr_pdf_targets(
                 )
                 return None
             if sizes is not None and len(sizes) == len(pages):
-                return sizes
+                targets: list[PageObject | tuple[float, float]] = list(sizes)
+                return targets
         LOGGER.warning("OCR fallback skipped: %s: %s", type(error).__name__, error)
         return None
 
@@ -648,14 +671,14 @@ def ocr_pdf_pages(raw: bytes, pages: list[str], settings: OcrSettings | None = N
     another page of the file has text: a file with none stays all empty and is still refused.
     A file with no empty or near-empty page is returned as it is, without being read again."""
     reset_last_ocr_failure()
+    total_chars = sum(len(text) for text in pages)
+    if total_chars > pdf_text.MAX_PDF_TEXT_CHARS:
+        raise ValueError("extracted PDF text exceeds limit")
     if all(_visible(text) >= OCR_TEXT_LIMIT for text in pages):
         return pages
     targets = _ocr_pdf_targets(raw, pages)
     if targets is None:
         return pages
-    total_chars = sum(len(text) for text in pages)
-    if total_chars > pdf_text.MAX_PDF_TEXT_CHARS:
-        raise ValueError("extracted PDF text exceeds limit")
     ocr = _Ocr(raw, settings) if settings is not None else _Ocr(raw)
     read: list[tuple[str, str | None]] = []
     with closing(ocr):
@@ -723,8 +746,11 @@ def _build_pdf_extraction(
         spans=tuple(spans),
         coverage=tuple(coverage),
         limitations=(
-            "PDF text/layout extracted only; visual tables, charts, image regions and reading "
-            "order require fidelity review. " + notice,
+            (
+                "PDF text/layout extracted only; visual tables, charts, image regions and reading "
+                "order require fidelity review. "
+            )
+            + notice,
             *extra_limitations,
         ),
         ocr_version=ocr.version if ocr.read_pages or ocr.added_pages else None,

@@ -13,7 +13,7 @@ Amends §2 of [work-pc PDF stack](2026-11-29-work-pc-pdf-stack.md) for **local a
    - Owner-encrypted PDFs with copy permission unset (`(perms & 0x10) == 0`).
    - Invalid or missing security metadata (fail closed):
      - In `pypdfium2`: non-`int` or `bool` `FPDF_GetSecurityHandlerRevision`, `rev <= 0` when `rev != -1`, or (when `rev > 0`) missing/`None`/`bool`/non-`int`/`<= 0` `FPDF_GetDocPermissions` or unset bit `0x10`.
-     - In `pypdf`: `user_access_permissions` missing/`None`/`bool`/non-`int` or unset `UserAccessPermissions.EXTRACT`.
+     - In `pypdf`: `decrypt("")` must return `PasswordType.USER_PASSWORD` (strictly refusing `OWNER_PASSWORD`, including `user_pw=""` + `owner_pw=""`, on the `pypdf` path) with `are_permissions_valid is True` and `user_access_permissions` missing/`None`/`bool`/non-`int`/`<= 0` or unset `UserAccessPermissions.EXTRACT` refused.
    - External untrusted web-fetched PDFs (`src/deploy_workflow/research/pdf_extract.py` stays strictly refused on any `reader.is_encrypted` — unchanged).
 3. **Execution order and bounded `pypdfium2` encryption fallback:**
    - `handoff._read_pypdf_cover`, `preparation.pdf_content`, `preparation.ocr_pdf_pages`, and `second_reading._dpis` keep `pypdf` **first**.

@@ -406,24 +406,21 @@ def raise_pypdf_error(exc: Exception) -> NoReturn:
     raise PyPdfError(f"Unsupported PDF feature: {exc}") from exc
 
 
+def _strict_int(value: object) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
 def _check_pdfium_encryption(doc: _PdfDocument, pdfium_raw: _PdfiumRawModule) -> None:
     """Allow unencrypted or empty-user-password copy-permitted PDFs; fail closed otherwise."""
     rev_fn = getattr(pdfium_raw, "FPDF_GetSecurityHandlerRevision", None)
-    rev = rev_fn(doc.raw) if callable(rev_fn) else None
-    if isinstance(rev, bool) or not isinstance(rev, int):
-        raise ValueError(ENCRYPTED_PDF_ERROR)
+    rev = _strict_int(rev_fn(doc.raw) if callable(rev_fn) else None)
     if rev == -1:
         return
-    if rev <= 0:
+    if rev is None or rev <= 0:
         raise ValueError(ENCRYPTED_PDF_ERROR)
     perms_fn = getattr(pdfium_raw, "FPDF_GetDocPermissions", None)
-    perms = perms_fn(doc.raw) if callable(perms_fn) else None
-    if (
-        isinstance(perms, bool)
-        or not isinstance(perms, int)
-        or perms <= 0
-        or (perms & PDF_COPY_PERMISSION_BIT) == 0
-    ):
+    perms = _strict_int(perms_fn(doc.raw) if callable(perms_fn) else None)
+    if perms is None or perms <= 0 or (perms & PDF_COPY_PERMISSION_BIT) == 0:
         raise ValueError(ENCRYPTED_PDF_ERROR)
 
 
@@ -431,18 +428,19 @@ def check_pypdf_encryption(reader: object) -> None:
     """Allow owner-encrypted PDFs with empty user password and copy permission; refuse others."""
     if not getattr(reader, "is_encrypted", False):
         return
+    from pypdf import PasswordType
     from pypdf.constants import UserAccessPermissions
 
     decrypt = getattr(reader, "decrypt", None)
-    if not callable(decrypt) or not decrypt(""):
+    if not callable(decrypt):
         raise ValueError(ENCRYPTED_PDF_ERROR)
-    perms = getattr(reader, "user_access_permissions", None)
-    if (
-        perms is None
-        or isinstance(perms, bool)
-        or not isinstance(perms, int)
-        or not (perms & UserAccessPermissions.EXTRACT)
-    ):
+    res = decrypt("")
+    if isinstance(res, bool) or res != PasswordType.USER_PASSWORD:
+        raise ValueError(ENCRYPTED_PDF_ERROR)
+    if getattr(reader, "are_permissions_valid", None) is not True:
+        raise ValueError(ENCRYPTED_PDF_ERROR)
+    perms = _strict_int(getattr(reader, "user_access_permissions", None))
+    if perms is None or perms <= 0 or not (perms & UserAccessPermissions.EXTRACT):
         raise ValueError(ENCRYPTED_PDF_ERROR)
 
 

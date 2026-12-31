@@ -18,7 +18,7 @@ from typing import Any
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
-from pypdf import PdfReader, PdfWriter
+from pypdf import PasswordType, PdfReader, PdfWriter
 from pypdf.constants import UserAccessPermissions
 from pypdf.errors import DependencyError, PyPdfError
 from pypdf.generic import (
@@ -1791,14 +1791,31 @@ def test_check_pypdf_encryption_fail_closed_and_pypdfium2_encryption_fallbacks(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    for bad_perms in (None, True, False, 0x04):
+    for res, valid, bad_perms in (
+        (PasswordType.USER_PASSWORD, True, None),
+        (PasswordType.USER_PASSWORD, True, True),
+        (PasswordType.USER_PASSWORD, True, False),
+        (PasswordType.USER_PASSWORD, True, 0x04),
+        (PasswordType.USER_PASSWORD, False, UserAccessPermissions.EXTRACT),
+        (PasswordType.USER_PASSWORD, None, UserAccessPermissions.EXTRACT),
+        (PasswordType.OWNER_PASSWORD, True, UserAccessPermissions.EXTRACT),
+        (PasswordType.NOT_DECRYPTED, True, UserAccessPermissions.EXTRACT),
+    ):
         bad_reader = SimpleNamespace(
             is_encrypted=True,
-            decrypt=lambda _pw: 1,
+            decrypt=lambda _pw, r=res: r,
+            are_permissions_valid=valid,
             user_access_permissions=bad_perms,
         )
         with pytest.raises(ValueError, match=ENCRYPTED_PDF_ERROR):
             pdf_text.check_pypdf_encryption(bad_reader)
+    ok_reader = SimpleNamespace(
+        is_encrypted=True,
+        decrypt=lambda _pw: PasswordType.USER_PASSWORD,
+        are_permissions_valid=True,
+        user_access_permissions=UserAccessPermissions.EXTRACT,
+    )
+    pdf_text.check_pypdf_encryption(ok_reader)
 
     fake_mod = _fake_pdfium_mod([("Page 1 text", (612.0, 792.0)), ("", (1224.0, 1584.0))])
     good_raw = type(
@@ -1838,10 +1855,30 @@ def test_check_pypdf_encryption_fail_closed_and_pypdfium2_encryption_fallbacks(
         assert preparation.ocr_pdf_pages(sample, [""]) == [""]
     assert "OCR fallback skipped" in caplog.text
 
+    # Low-1: page-level DependencyError inside _pdf_pages also triggers pypdfium2 fallback.
+    class _PageAesReader:
+        is_encrypted = False
+
+        @staticmethod
+        def _boom() -> object:
+            raise DependencyError("AES")
+
+        pages = [SimpleNamespace(get_contents=_boom)]
+
+    monkeypatch.setattr(preparation, "PdfReader", lambda *_a, **_kw: _PageAesReader())
+    assert preparation.pdf_content(sample).spans[0].text == "Page 1 text"
+
+    # Low-2: oversized pages raise MAX_PDF_TEXT_CHARS even before _ocr_pdf_targets / early return.
+    monkeypatch.setattr(pdf_text, "MAX_PDF_TEXT_CHARS", 5)
+    with pytest.raises(ValueError, match="extracted PDF text exceeds limit"):
+        preparation.ocr_pdf_pages(sample, ["Revenue 1234567890"])
+
 
 def test_dpi_from_size_handles_negative_zero_and_non_finite_values() -> None:
     assert preparation._dpi_from_size(-612.0, -792.0) == 300
     assert preparation._dpi_from_size(0.0, 0.0) == 300
     assert preparation._dpi_from_size(float("nan"), 792.0) == 300
     assert preparation._dpi_from_size(612.0, float("inf")) == 300
+    assert preparation._dpi_from_size(500_000.0, 500_000.0) == 1
+    assert preparation._dpi_from_size(10**400, 792) == 300
     assert preparation._dpi_from_size(2000.0, 1000.0) < 300
