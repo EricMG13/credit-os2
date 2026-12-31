@@ -35,6 +35,7 @@ comments, list markers removed. Decisions where the ruling is silent:
 
 import re
 from collections.abc import Callable, Iterator, Mapping, Sequence
+from dataclasses import dataclass
 from decimal import ROUND_HALF_EVEN, ROUND_HALF_UP, Context, Decimal, localcontext
 from itertools import groupby
 from typing import NamedTuple
@@ -3008,6 +3009,214 @@ def _lead_paragraphs(body: list[tuple[int, str]]) -> Iterator[list[_Line]]:
         yield paragraph
 
 
+_LEAD_EXCLUDED_H2 = frozenset({"sources", "request", "gaps", "next module"})
+_READER_HEADINGS_CF = frozenset(heading.casefold() for heading in READER_HEADINGS)
+_ANY_FENCE = re.compile(r" {0,3}(`{3,}|~{3,})(.*)$")
+_LEAD_HEADING = re.compile(r" {0,3}(#{1,6})(?:[ \t]+(.*?))?[ \t]*")
+
+
+@dataclass(frozen=True, slots=True)
+class _TableBlock:
+    held: list[_Figure]
+    currency_text: str
+    noted: list[_Figure]
+
+
+def _visible_tables(lines: list[tuple[int, str]]) -> list[_Visible]:
+    """Strip HTML comments outside fences, marking backtick and tilde fence lines."""
+    out: list[_Visible] = []
+    fence: tuple[str, int] | None = None
+    in_comment = False
+    for number, raw in lines:
+        if fence is not None:
+            if re.match(rf" {{0,3}}{re.escape(fence[0])}{{{fence[1]},}}[ \t]*$", raw) is not None:
+                fence = None
+            out.append(_Visible(number, raw, raw, True))
+        else:
+            text, in_comment = _strip_comments(raw, in_comment)
+            opened = _ANY_FENCE.match(text)
+            if opened is not None and not (opened[1][0] == "`" and "`" in opened[2]):
+                fence = (opened[1][0], len(opened[1]))
+            out.append(_Visible(number, raw, text, fence is not None))
+    return out
+
+
+def _is_excluded_lead_state(headings: Mapping[int, str]) -> bool:
+    return headings.get(2, "") in _LEAD_EXCLUDED_H2 or any(
+        (t := headings.get(lvl)) is not None
+        and (
+            t in _READER_HEADINGS_CF
+            or t == "sources"
+            or t.startswith("forecast inputs")
+            or _is_gap_register(t)
+        )
+        for lvl in range(3, 7)
+    )
+
+
+def _is_table_line(text: str) -> bool:
+    stripped = text.lstrip(" ")
+    return len(text) - len(stripped) <= 3 and stripped.startswith("|")
+
+
+def _is_gfm_separator_line(line: str) -> bool:
+    cells = _cells(line) if _is_table_line(line) else []
+    return bool(cells) and all(re.fullmatch(r":?-+:?", cell) for cell in cells)
+
+
+def _build_table_block(rows: list[str]) -> _TableBlock | None:
+    if len(rows) < 3 or not _is_gfm_separator_line(rows[1]):
+        return None
+    if not (held := _held_figures([_stated(line) for line in rows])):
+        return None
+    currency_text = "\n".join(rows)
+    return _TableBlock(held, currency_text, _figures(currency_text))
+
+
+def _table_and_calc_held(text: str) -> tuple[_TableBlock, ...]:
+    """Per-table-block held figures from Markdown tables outside reader/excluded sections."""
+    passages = _pooled(_findings_sections(text) or [])
+    excluded = {n for b in passages.values() for n, _ in b} | _forecast_block_lines(text)
+    blocks: list[_TableBlock] = []
+    current: list[str] = []
+    headings: dict[int, str] = {}
+
+    def flush() -> None:
+        if block := _build_table_block(current):
+            blocks.append(block)
+        current.clear()
+
+    for line in _visible_tables(list(enumerate(_physical_lines(text), 1))):
+        if line.skipped:
+            flush()
+        elif (match := _LEAD_HEADING.fullmatch(line.text)) is not None:
+            flush()
+            level = len(match[1])
+            for lvl in range(level, 7):
+                headings.pop(lvl, None)
+            headings[level] = re.sub(r"[ \t]+#+[ \t]*$", "", match[2] or "").strip().casefold()
+        elif (
+            line.number in excluded
+            or _is_excluded_lead_state(headings)
+            or not _is_table_line(line.text)
+        ):
+            flush()
+        else:
+            if (
+                _is_gfm_separator_line(line.text)
+                and len(current) >= 2
+                and not _is_gfm_separator_line(current[-1])
+            ):
+                header = current.pop()
+                flush()
+                current.append(header)
+            current.append(line.text)
+    flush()
+    return tuple(blocks)
+
+
+def _fig_scale(figure: _Figure) -> str | None:
+    return figure.unit if figure.unit in _SCALE_EXP else figure.inferred_scale
+
+
+def _scaled_decimal(figure: _Figure) -> Decimal:
+    return Decimal(f"{figure.number}e{_SCALE_EXP.get(_fig_scale(figure) or '', 0)}")
+
+
+def _unit_family(figure: _Figure) -> str | None:
+    unit = _effective_unit(figure)
+    return "amount" if unit in _SCALE_EXP or (unit is None and _held_ccy(figure)) else unit
+
+
+def _scale_exp_of(figure: _Figure) -> int | None:
+    scale = _fig_scale(figure)
+    if scale is not None:
+        return _SCALE_EXP[scale]
+    return 0 if _effective_unit(figure) is None else None
+
+
+def _scaled_match(figure: _Figure, other: _Figure) -> bool:
+    f_exp, o_exp = _scale_exp_of(figure), _scale_exp_of(other)
+    if f_exp is None or o_exp is None:
+        return False
+    fig_val, other_val = Decimal(figure.number), Decimal(other.number)
+    if other_val != 0 and fig_val == 0:
+        return False
+    shift = o_exp - f_exp
+    size = len(other.number) + abs(shift) + figure.raw_places + 8
+    with localcontext(Context(prec=size, Emax=max(size, 999))):
+        exact = other_val.scaleb(shift)
+        if fig_val == exact:
+            return True
+        return (f_exp - figure.raw_places) >= (o_exp - other.raw_places) and fig_val in (
+            exact.quantize(Decimal(1).scaleb(-figure.raw_places), ROUND_HALF_UP),
+            exact.quantize(Decimal(1).scaleb(-figure.raw_places), ROUND_HALF_EVEN),
+        )
+
+
+def _raw_match(figure: _Figure, other: _Figure) -> bool:
+    fig_val, other_val = Decimal(figure.number), Decimal(other.number)
+    if fig_val == other_val:
+        return True
+    if figure.raw_places >= other.raw_places or (other_val != 0 and fig_val == 0):
+        return False
+    return _matches_quantized(
+        other_val, fig_val, figure.raw_places, len(other.number) + figure.raw_places + 8
+    )
+
+
+def _contradicts_figure(figure: _Figure, other: _Figure) -> bool:
+    scaled = _scaled_match(figure, other) or _scaled_match(other, figure)
+    raw = _raw_match(figure, other) or _raw_match(other, figure)
+    if not (scaled or raw):
+        return False
+    fig_ccy, other_ccy = _held_ccy(figure), _held_ccy(other)
+    fig_unit, other_unit = _unit_family(figure), _unit_family(other)
+    dropped_scale = (
+        raw
+        and not scaled
+        and _fig_scale(figure) != _fig_scale(other)
+        and fig_unit == other_unit == "amount"
+    )
+    return (
+        figure.negative != other.negative
+        or (fig_ccy is not None and other_ccy is not None and not _ccy_agree(fig_ccy, other_ccy))
+        or dropped_scale
+        or (fig_unit is not None and other_unit is not None and fig_unit != other_unit)
+    )
+
+
+def _table_block_matches(figure: _Figure, block: _TableBlock) -> bool:
+    fig_scale = _fig_scale(figure)
+    matches = [
+        h
+        for h in block.held
+        if (
+            _fidelity_problem(figure, [h], allow_rounding=False) is None
+            and fig_scale == _fig_scale(h)
+        )
+        or (
+            fig_scale is not None
+            and _fig_scale(h) is not None
+            and _scaled_decimal(figure) == _scaled_decimal(h)
+            and _sign_ok(figure, h)
+            and _ccy_agree(figure.ccy, h.ccy)
+        )
+    ]
+    if (
+        not matches
+        or _bare_number_problem(figure, block.held, block.currency_text, {}) is not None
+        or _held_only_in(figure, block.held, block.noted) is not None
+    ):
+        return False
+    fig_ccy = _held_ccy(figure)
+    if fig_ccy is not None:
+        return any(h.ccy is not None and _ccy_agree(fig_ccy, h.ccy) for h in matches)
+    if figure.currency is not None:
+        return any(h.currency == figure.currency for h in matches)
+    return True
+
+
 def _lead_year_problem(lead: str, body_text: str) -> str | None:
     """A bare year in the lead is not a figure to match, but the paragraph must state it."""
     unstated = (
@@ -3018,7 +3227,27 @@ def _lead_year_problem(lead: str, body_text: str) -> str | None:
     return "name only years the paragraph states" if next(unstated, None) else None
 
 
-def _lead_problem(paragraph: list[_Line]) -> str | None:
+def _lead_figures_mismatch(
+    shown: Sequence[_Figure], written: list[_Figure], blocks: Sequence[_TableBlock]
+) -> bool:
+    for figure in shown:
+        if _fidelity_problem(figure, written) is None:
+            continue
+        if (
+            blocks
+            and not any(_contradicts_figure(figure, other) for other in written)
+            and any(_table_block_matches(figure, block) for block in blocks)
+        ):
+            continue
+        return True
+    return False
+
+
+def _non_year_figures(text: str) -> list[_Figure]:
+    return [fig for fig in _figures(text, passage=True) if not _is_bare_prose_year(fig)]
+
+
+def _lead_problem(paragraph: list[_Line], blocks: Sequence[_TableBlock] = ()) -> str | None:
     first, *body = paragraph
     if not first.text.startswith(_LEAD + " "):
         return "start the paragraph with a separate `Lead: …` line"
@@ -3027,21 +3256,19 @@ def _lead_problem(paragraph: list[_Line]) -> str | None:
         return "write a lead of one to 15 words"
     if not body or any(line.text.startswith(_LEAD) for line in body):
         return "write the paragraph immediately after exactly one Lead line"
-    written = [
-        fig
-        for fig in _figures(" ".join(line.text for line in body), passage=True)
-        if not _is_bare_prose_year(fig)
-    ]
-    shown = [fig for fig in _figures(lead, passage=True) if not _is_bare_prose_year(fig)]
+    body_text = " ".join(line.text for line in body)
+    written = _non_year_figures(body_text)
+    shown = _non_year_figures(lead)
     if written and not shown:
         return "include a stated figure from the paragraph in the lead"
-    if any(_fidelity_problem(figure, written) is not None for figure in shown):
+    if _lead_figures_mismatch(shown, written, blocks):
         return "each figure in the lead must match the paragraph's sign, unit and scale"
-    return _lead_year_problem(lead, " ".join(line.text for line in body))
+    return _lead_year_problem(lead, body_text)
 
 
 def lead_issues(module: str, text: str) -> tuple[str, ...]:
     sections, _ = _sections(text, ("Findings",), lead_in=True)
+    blocks = _table_and_calc_held(text)
     return tuple(
         f"{module} Lead, line {paragraph[0].number} in `{section.title}`: {issue}."
         for section in sections
@@ -3051,7 +3278,7 @@ def lead_issues(module: str, text: str) -> tuple[str, ...]:
             or _is_gap_register(section.title)
         )
         for paragraph in _lead_paragraphs(section.body)
-        if (issue := _lead_problem(paragraph)) is not None
+        if (issue := _lead_problem(paragraph, blocks)) is not None
     )
 
 
