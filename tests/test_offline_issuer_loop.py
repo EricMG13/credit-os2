@@ -502,7 +502,7 @@ def test_corrupt_artifacts_do_not_abort_score_manifest(tmp_path: Path, capsys: A
     assert all(tag in errs for tag in tags)
     assert {"incomplete_run", "corrupt_artifact"} <= set(by_id["iss1"]["regressions"])
     assert by_id["iss2"]["candidate"]["complete"] is True and by_id["iss2"]["regressions"] == []
-    assert "iss1 (artifact)" in (out / "scorecard.md").read_text(encoding="utf-8")
+    assert "`iss1` (artifact)" in (out / "scorecard.md").read_text(encoding="utf-8")
 
 
 def test_partial_second_reading_guards_and_stderr_redaction(
