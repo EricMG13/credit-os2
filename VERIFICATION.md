@@ -4,6 +4,13 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-31 — Multi-issuer real-PDF offline loop (PRs #1482–#1484, #1488, #1487 merged; Slice 4 pending; Cycle 1 -> Cycle 2)
+
+- **Scope:** Real-PDF offline loop hardening, golden-facts/D1119 tooling, and Slice 3/4 prompt & prose calibration (`air-canada`, `allwyn-ag`, `altice-france`, `tdg` retained baseline).
+- **Merged PRs (#1482, #1483, #1484, #1488, #1487):** `checks.yml` 14/14 green on every PR head (`0540d17a5`, `1c1101d12`, `12bd72ac8`, `79d5a8fb3`, `384779b1c`; merge commits `9f4069dce`, `4b807a0c8`, `5bc60adb0`, `076baa645`, `3df0baf03`). Slice 4 (`oil/slice4-cp1d-lead-cp5`, reconciled onto `3df0baf03`) CI and Cycle 3 5-issuer verification are pending.
+- **Cycle 1 -> Cycle 2 offline real-PDF gains (`--tier ultrafast`, `$0` API spend):** real-PDF completion `1/3 -> 3/3` (`4/4` including `tdg`), OCR rejections `56 -> 9`, Allwyn formatting issues `31 -> 9`, `CP-1A` period splits `6 -> 0`, `D1119 = 0` across 1,114 PDF pages, and `17/18` golden facts matched (Altice `681` confirmed in `CP-2E`).
+- **Not verified:** Slice 4 GitHub Actions CI gates (local `pytest`/`ruff`/`mypy`/`quality_gate.py` never run on Mac per `docs/rulings/2026-12-15-nothing-heavy-runs-locally.md`) and Cycle 3 (`virgin-media-o2` + 4 issuers).
+
 ## 2026-12-26 — CMD instructions for the Work PC
 
 - **Scope:** Windows release guide, Work PC setup and change-pack docs, and the guide's documentation checks. Base `b58fdcf7d`.
@@ -955,38 +962,3 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
 - T1+T2 expanding sections and rail: agent=mx-feature route=codex/gpt-6.2-sol/medium/ultrafast fix-rounds=2 gates-first-pass=n (round 1: unmounting bodies; round 2: focus after a scripted open, tall bodies, pinned content band)
 - Reviews: task review Sol (`gpt-6.2-sol` xhigh ultrafast) 1 Medium → fixed; `mx-precise` PASS ×3; pre-merge `mx-architect` (Fable 5.2 high, manual review: no Skill tool) 1 Medium → fixed, re-reviewed by `mx-precise` PASS. Sweep discover: `.superpowers/sdd/run-motion/sweep-a/register.md`, no confirmed defect.
 - Not verified: the live page after round 2 in a browser (probe harness only); Safari/Firefox (no `::details-content`: sections snap, content visible); Dim/Dark; widths other than 1440; find-in-page auto-open. Lows parked: `interpolate-size` inherits into bodies; an open body clips child shadows wider than 8 px; trace-tint vs hover weight (for PR B, owner D617); a one-frame horizontal scrollbar seen once under reduced motion.
-
-## 2026-12-12 — Report tabs: one underline slides to the new tab
-
-- **Scope:** issuer report section tabs (`ReportNav`): the current tab's underline is one `.report-nav::after` drawn by CSS anchor positioning, sliding 200 ms `cubic-bezier(.2,0,0,1)` between tabs; the transition is inside `prefers-reduced-motion: no-preference`, the anchor rules inside `@supports (anchor-name: --a)` (other browsers keep today's per-tab border). History shows no bar. Owner "motion permitted" (D598); design-system.md Motion row names the report tabs.
-- **Gates (exit 0):** vitest `src/styles` + `src/pages/connected/ReportLibrary` (26 files, 296 tests, incl. two answer keys written by a separate agent before the build, frozen by hash); `tsc --noEmit`; eslint, prettier on changed files; knip; `quality_gate.py` and `--checks security`; `vite build` with `anchor-name:--report-tab` and `position-anchor` present in emitted CSS.
-- **Fidelity:** Chromium 156, real compiled stylesheet and `ReportNav` markup: at rest the bar matches the current tab to 0.1 px; mid-switch (60 ms) left/right transitions run; no animation on load; current tab border transparent (no double line); focus ring clear of the bar; reduced-motion rule placement read from CSSOM. Impeccable motion reviewer: ship. Task review `mx-precise`: PASS.
-- Report tab slide: agent=mx-scaffold fix-rounds=0 gates-first-pass=y
-- Code review (important): current-tab bar vanished in forced-colors mode and ad hoc print (background on `::after`). Fixed with a forced-colors `CanvasText` rule and `print-color-adjust: exact`, test-first (`tab-slide.forcedColors.test.ts` failed, then passed); Playwright forced-colors emulation: bar computes `rgb(0, 0, 0)`. Also: Motion row's Where cell restored to `Drawer, tabs, accordion` after CI (Kit7e reads that cell). agent=mx-scaffold route=claude/claude-sonnet-5-5/low/standard fix-rounds=1 gates-first-pass=y
-- Not verified: the connected app with a published run (harness markup, not the live page); Safari/Firefox transition behaviour; forced-colours; a wrapped two-row nav at 1024 px; a reduced-motion frame in pixels. Low parked: the render answer key checks the class but not one `aria-current` per section tab / none on History.
-
-## 2026-12-12 — Fix-round escalation at 2 (D610); S8 rollback recorded
-
-Docs only. Project `CLAUDE.md`, `GEMINI.md` and `docs/rulings/2026-12-02-pr-manager.md` now send a ledger line above 2 fix rounds to the owner, matching the two-round limit (owner D610, D612). `~/.claude/CLAUDE.md` §1 still says above 3; it is owner-managed and outside this PR. Earlier ledger lines at fix-rounds=3 were within the limit of their time. Reviews: Claude `mx-feature` PASS; `/code-review` 2 nits (this ledger line added; the effective date noted here) and 1 pre-existing (the global file). `tests/test_repo_rules.py` 33 passed.
-
-- task=D610 agent=mx-scaffold route=codex/gpt-6-luna/medium/fast fix-rounds=0 gates-first-pass=y
-
-- 2026-12-12 Correction to the S8 line in the D600 entry below (#622): the owner rolled S8 back fully. `~/.agents` main is at ed86549 again and the `last-generated` tag at f7623a9; xloop.json is restored and LATEST points to 20261212T122446Z. The landed state and ledger commit b036f5a are kept on branch `s8-landed` in ~/.agents.
-
-## 2026-12-12 — Live-run motion: feed entry and state settle
-
-- **Scope:** Run progress and Activity pages: a feed row that arrives after load rises 8 px and fades in (never inside "Earlier events"); pipeline nodes and run step markers ease fill, border and ring to a new state, 200 ms `cubic-bezier(.2,0,0,1)`, CSS only, off under reduced motion. Owner "motion permitted" (2026-12-11, D598) amends DESIGN.md Motion and design-system.md §Motion.
-- **Gates (exit 0):** vitest on run activity, pipeline, styles, motion and RunProgress files (24 files, 317 tests); `tsc --noEmit`; eslint and prettier on changed files; knip; `quality_gate.py` and `--checks security`; `tests/test_repo_rules.py`.
-- **Fidelity:** scratch harness rendering the real `Feed`, `ModuleSteps` and `Pipeline` on the candidate tree; Impeccable motion capture of the module handoff and the run finish, normal and reduced (1000×760); Web Animations checks of page load, collapsed disclosure and interruption. Motion reviewer: ship.
-- Feed entry + state settle: agent=mx-feature fix-rounds=1 gates-first-pass=y
-- #620 review nits (follow-up PR): pipeline hover/focus 0s override scoped to linked nodes; answer key now reads `transition:` shorthand durations and strips each no-preference block separately; each proven by a mutant run (exit 1, then 0), including `animation-duration: 500ms` and a second duration in a `transition:` list after review. vitest styles/pipeline/activity 19 files, 304 tests; tsc, prettier, eslint exit 0. Review (`mx-feature`): 1 Medium (ceiling stopped reading `animation-duration`) fixed in round 1. agent=mx-scaffold fix-rounds=1 gates-first-pass=y
-- Not verified: the connected app with a real live run; Dark and Dim themes; full web suite. Lows parked: marker glyph contrast for ~33 ms mid-transition, labels switch ahead of the fill, instant node reflow undocumented (hover-skips-ease now fixed); pre-existing 180 ms `::after` ring curve goes to the owner.
-
-## 2026-12-12 — Factory gaps: PR-manager skill and ruling aligned (D600); S8 recorded
-
-Docs only. `.agents/skills/pr-manager/SKILL.md` and `docs/rulings/2026-12-02-pr-manager.md` now state the current fix-round rule (root cause after a failed first round, no third), the docs-PR review (one batched review by the vendor that did not write the change), and the Codex session model as Astra 6.3 at medium; the ruling also states the `route=` ledger format, which SKILL.md has had since #619. Reviews: Claude `mx-feature` on Luna's files PASS, Astra high on SKILL.md PASS, `/code-review` 4 nits and 1 pre-existing (ledger lines added here; the rest go to the end batch). `tests/test_repo_rules.py` 33 passed.
-
-- task=D600-ruling agent=mx-scaffold route=codex/gpt-6-luna/medium/fast fix-rounds=0 gates-first-pass=y
-- task=D600-skill agent=mx-scaffold route=claude/claude-sonnet-5-5/low/standard fix-rounds=0 gates-first-pass=y
-
-- 2026-12-12 Factory gaps S8 xloop per-role routing (global repo ~/.agents, a39e6ed, landed by owner O8): 8 tasks, max fix-rounds=1, gate.sh 0, 213 tests; ledger in ~/.agents/VERIFICATION.md; O5 (model-matrix, ~/.codex/agents/mx-precise.toml, memory notes) still with owner (D607).

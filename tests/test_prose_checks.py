@@ -1547,7 +1547,10 @@ def test_lead_year_must_be_stated_in_the_paragraph() -> None:
 
 
 _LEAD_DOC = "## Findings\n\n### Key findings\n\n"
-_SIXTEEN_WORDS = "Free cash flow was -€12mm and a long tail of extra words here again and again."
+_TWENTY_ONE_WORDS = (
+    "Free cash flow was -€12mm and a long tail of extra words here again and again "
+    "one two three four five."
+)
 
 
 def test_the_stated_lead_rule_example_passes_the_lead_check() -> None:
@@ -1567,8 +1570,8 @@ def test_the_stated_lead_rule_example_passes_the_lead_check() -> None:
         ("- Lead: Free cash flow was -€12mm.\n", "", "separate `Lead:"),
         (
             "Free cash flow was -€12mm.",
-            _SIXTEEN_WORDS,
-            "one to 15 words",
+            _TWENTY_ONE_WORDS,
+            "one to 20 words",
         ),
     ],
 )
@@ -1580,8 +1583,33 @@ def test_each_break_of_the_lead_rule_example_is_refused(old: str, new: str, comp
     assert any(complaint in issue for issue in issues)
 
 
-def test_the_too_long_break_has_exactly_16_words() -> None:
-    assert len(_SIXTEEN_WORDS.split()) == 16
+def test_the_too_long_break_has_exactly_21_words() -> None:
+    assert len(_TWENTY_ONE_WORDS.split()) == 21
+
+
+@pytest.mark.parametrize(
+    ("lead", "expected_words"),
+    [
+        (
+            (
+                "Free cash flow was -€12mm as extra words explain why cash moved lower "
+                "right here today now."
+            ),
+            17,
+        ),
+        (
+            (
+                "Free cash flow was -€12mm as extra words explain why cash moved lower "
+                "one two three four five six seven."
+            ),
+            20,
+        ),
+    ],
+)
+def test_17_and_20_word_leads_with_matching_figure_pass(lead: str, expected_words: int) -> None:
+    assert len(lead.split()) == expected_words
+    updated = LEAD_EXAMPLE.replace("Free cash flow was -€12mm.", lead, 1)
+    assert lead_issues("CP-1", _LEAD_DOC + updated) == ()
 
 
 @pytest.mark.parametrize(

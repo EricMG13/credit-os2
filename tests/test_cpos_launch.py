@@ -2103,19 +2103,20 @@ def test_the_lite_pathway_runs_end_to_end_to_a_verified_delivery_with_a_syntheti
 # 2026-12-29, Slice 3: CP-5 adds 548 characters, including when selected in Custom.
 # 2026-12-29 (Slice 6): SOURCES_RULES adds 258 characters per instruction, excluding CP-8.
 # 2026-12-30 (P1): CP-1A coverage period rule adds 77 characters to CP-1A pathways.
+# 2026-12-31 (Slice 4): CP-1D rule adds 95 chars; CP-5 YAML/T5.9 rule adds 521 chars.
 INSTRUCTION_BUDGET = {
     "credit_screening": 372_201,
-    "deep_credit_assessment": 1_909_102,
+    "deep_credit_assessment": 1_909_718,
     # Owner, 2026-11-26 (PR 7a): every module a custom run offers is one of Deep's and is sent
     # Deep's request, so Deep's ceiling bounds any custom selection.
-    "custom": 1_909_102,
-    "lite_credit_assessment": 743_828,
-    "credit_snapshot": 1_712_342,
-    "covenant_refinancing": 1_198_498,
-    "distressed_restructuring": 1_235_911,
-    "earnings_update": 705_305,
-    "portfolio_decision": 989_051,
-    "relative_value": 1_136_789,
+    "custom": 1_909_718,
+    "lite_credit_assessment": 743_923,
+    "credit_snapshot": 1_712_958,
+    "covenant_refinancing": 1_199_019,
+    "distressed_restructuring": 1_236_432,
+    "earnings_update": 705_921,
+    "portfolio_decision": 989_572,
+    "relative_value": 1_137_310,
     "short_snapshot": 172_623,
 }
 
@@ -2597,6 +2598,69 @@ def test_cp1a_coverage_period_rule_requires_one_period_and_basis_for_annual_segm
     assert "CP-1A fields" not in cpos_launch.coverage_instructions("CP-2G")
 
 
+def test_cp1d_coverage_period_rule_requires_one_period_and_basis():
+    cp1d = cpos_launch.coverage_instructions("CP-1D")
+    assert "Use one Period for the current assessment across all three CP-1D fields" in cp1d
+    assert "balance-sheet date and add-backs use a flow period" in cp1d
+    assert "Basis column" in cp1d
+    assert "CP-1D fields" not in cpos_launch.coverage_instructions("CP-1A")
+    assert "CP-1D fields" not in cpos_launch.coverage_instructions("CP-2G")
+
+
+def test_cp5_transport_rules_waive_non_blocked_yaml_and_require_t59_module_codes():
+    cp5 = cpos_launch.transport_rules("CP-5")
+    assert "omit any YAML front-matter envelope unless a blocked module states" in cp5
+    assert "`module_status: Blocked`" in cp5
+    assert "CP-OS's six H2 headings in place of the method's legacy six headings" in cp5
+    assert "In `T5.9`, write exact delivered upstream module codes" in cp5
+    assert "T5.1" in cp5
+    assert "omit any YAML front-matter envelope" not in cpos_launch.TRANSPORT_RULES
+    assert "omit any YAML front-matter envelope" not in cpos_launch.transport_rules("CP-2")
+
+
+def test_audit_markers_splits_comma_separated_upstream_module_codes(caplog):
+    from deploy_vii.contracts import ModuleView
+    from deploy_workflow.audit_marker import audit_markers
+
+    sha = "0" * 64
+    modules = [
+        ModuleView(
+            module_id="CP-1",
+            title="Financial foundation",
+            aliases=(),
+            status="candidate",
+            artifact_sha256=sha,
+        ),
+        ModuleView(
+            module_id="CP-2D",
+            title="Liquidity",
+            aliases=(),
+            status="candidate",
+            artifact_sha256=sha,
+        ),
+        ModuleView(
+            module_id="CP-5",
+            title="Audit",
+            aliases=(),
+            status="candidate",
+            artifact_sha256=sha,
+        ),
+    ]
+    audit_lines = [
+        "### T5.9 - Consolidated issue log",
+        "",
+        "| ID | Severity | Module | Finding | Status |",
+        "| --- | --- | --- | --- | --- |",
+        "| F-1 | Material | CP-1, CP-2D | Alignment check. | Open |",
+    ]
+    names = {"CP-1": "Financial foundation", "CP-2D": "Liquidity"}
+    markers = audit_markers(modules, names, audit_lines)
+    assert set(markers) == {"CP-1", "CP-2D"}
+    assert markers["CP-1"].counts == (("Material", 1),)
+    assert markers["CP-2D"].counts == (("Material", 1),)
+    assert not any("names no delivered module" in r.message for r in caplog.records)
+
+
 @pytest.mark.parametrize(
     ("old", "new", "complaint"),
     [
@@ -2639,11 +2703,11 @@ def test_the_checker_repairs_typed_coverage_rows(tmp_path, old, new, complaint):
         (
             (
                 "One two three four five six seven eight nine ten eleven twelve "
-                "thirteen fourteen fifteen sixteen"
+                "thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty twenty-one"
             ),
             "Material",
             "Source gap",
-            "one to 15 words",
+            "one to 20 words",
         ),
         ("Credit quality is clear", "Urgent", "Source gap", "Severity must be one of"),
         ("Credit quality is clear", "Minor", "", "non-empty gap title"),

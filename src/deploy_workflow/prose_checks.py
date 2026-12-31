@@ -3252,8 +3252,8 @@ def _lead_problem(paragraph: list[_Line], blocks: Sequence[_TableBlock] = ()) ->
     if not first.text.startswith(_LEAD + " "):
         return "start the paragraph with a separate `Lead: …` line"
     lead = first.text.removeprefix(_LEAD).strip()
-    if not 1 <= len(lead.split()) <= 15:
-        return "write a lead of one to 15 words"
+    if not 1 <= len(lead.split()) <= 20:
+        return "write a lead of one to 20 words"
     if not body or any(line.text.startswith(_LEAD) for line in body):
         return "write the paragraph immediately after exactly one Lead line"
     body_text = " ".join(line.text for line in body)

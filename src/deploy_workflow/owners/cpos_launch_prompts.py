@@ -107,8 +107,8 @@ PROSE_PASSAGES = (
     "rules (6 columns and 8 body rows).\n\n"
 )
 READER_METADATA_PIN = "Reader metadata contract R06 v1"
-# The rule states what `prose_checks.lead_issues` refuses; tests/test_prose_checks.py passes this
-# example, and breaks of each clause, through that check.
+# Writers still target 15 words while `prose_checks.lead_issues` enforces a 20-word ceiling
+# (amends D-34); tests/test_prose_checks.py passes this example, and breaks, through that check.
 LEAD_EXAMPLE = (
     "- Lead: Free cash flow was -€12mm.\n"
     "  **Free cash flow no longer covers debt service.** It was -€12mm in FY2025.\n"
@@ -337,7 +337,14 @@ def transport_rules(module: str) -> str:
         "justified "
         "`Not supplied: <reason>` entry; omitting T5.1 or "
         "any required T5.1 column remains rejected.\n\n"
-        "Omitting the register or any required column is rejected.\n\n" + _TRANSPORT_SUFFIX
+        "Omitting the register or any required column is rejected.\n\n"
+        "CP-OS handoffs carry six canonical H2 headings (`## Request` through `## Next module`) "
+        "and omit any YAML front-matter envelope unless a blocked module states "
+        "`module_status: Blocked`: do not log absent YAML front-matter, missing front-matter "
+        "fields, or CP-OS's six H2 headings in place of the method's legacy six headings as a "
+        "finding, gap, or clearance blocker. In `T5.9`, write exact delivered upstream module "
+        "codes (e.g. `CP-1`, `CP-2D`, comma-separated if multiple) in the `Module` column, "
+        "never prose group labels.\n\n" + _TRANSPORT_SUFFIX
     )
 
 
