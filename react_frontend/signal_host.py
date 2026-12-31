@@ -872,8 +872,8 @@ class SignalHost:
         return reply
 
     def recover(self) -> None:
-        """What a start does before the first pass: open the store once and settle what a stop or
-        crash cut short (``ai_run.recover``). OSError naming the folder and the cause when the
+        """Open the local store and settle stale AI holds and interrupted runs (``ai_run.recover``).
+        Recovery uses local files only. OSError naming the folder and cause when the
         store cannot be opened, so start-up stops there and not at each request."""
         try:
             db = store.open_db(self.loop.root)
@@ -1017,12 +1017,17 @@ def _loop_log(root: Path, worker: threading.Thread) -> Iterator[Path]:
 
 
 @contextmanager
-def running(host: SignalHost | None, tick: float = TICK) -> Iterator[None]:
+def running(host: SignalHost | None, tick: float = TICK, *, idle: bool = False) -> Iterator[None]:
     """Run the hosted loop for the length of the block: recovery, then a pass every `tick`
     seconds on one thread, stopped and joined on the way out; a pass still running after
     ``STOP_SECONDS`` is left to its daemon thread, with a warning. With no host, nothing."""
     if host is None:
         yield
+        return
+    if idle:
+        with closing(host):
+            host.recover()
+            yield
         return
     stop = threading.Event()
     worker = threading.Thread(

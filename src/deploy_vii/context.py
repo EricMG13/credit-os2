@@ -31,6 +31,7 @@ from deploy_vii.preparation import (
     SourceRequest,
     prepare,
 )
+from deploy_vii.runtime.ocr_environment import configured_ocr_options
 
 SCHEMA = "context/1"
 CONTEXT_SOURCE_ID = "context"
@@ -1010,10 +1011,11 @@ def _run_prepare(args: argparse.Namespace) -> int:
         sources=sources,
     )
     try:
-        prepare(request, root, Path(args.destination))
+        options = configured_ocr_options()
+        prepare(request, root, Path(args.destination), **options)
     except (ValueError, FileExistsError) as error:
         raise ContextRefused([f"prepare: {error}"]) from None
-    second_reading.write(Path(args.destination))  # a record beside the pack; never fails it
+    second_reading.write(Path(args.destination), **options)
     print(args.destination)
     return 0
 

@@ -302,7 +302,12 @@ def _coverage_period_rule(module: str) -> str:
             "maturities and matching liquidity basis for the multiple. Give the module's "
             "LME likelihood in its written words. State a gap if no complete window is assessed. "
         )
-    return "Use the stated period of your finding or the current period with an explicit gap. "
+    return (
+        "Use one Period for the current assessment across all four CP-1A fields; when segment "
+        "share is annual only, note the segment fiscal period in the Basis column. "
+        if module == "CP-1A"
+        else "Use the stated period of your finding or the current period with an explicit gap. "
+    )
 
 
 CASH_BRIDGE_RULE = (

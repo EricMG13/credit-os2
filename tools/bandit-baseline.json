@@ -80,6 +80,8 @@
     "tools/dev_ledger.py": {"B404": 1, "B603": 5, "B607": 5},
     "tools/host_codex_driver.py": {"B108": 1, "B404": 1, "B603": 2},
     "tools/ocr_benchmark_converters.py": {"B404": 1, "B603": 1},
+    "tools/offline_issuer_loop.py": {"B404": 1, "B603": 2},
+    "tools/offline_loop_checks.py": {"B404": 1, "B603": 1},
     "tools/package_react_windows.py": {"B404": 1, "B603": 3, "B607": 1},
     "tools/pr_cleanup.py": {"B404": 1, "B603": 1},
     "tools/quality_gate.py": {"B404": 1, "B603": 1},

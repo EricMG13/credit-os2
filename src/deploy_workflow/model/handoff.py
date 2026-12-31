@@ -23,6 +23,7 @@ import zlib
 from collections import OrderedDict
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager, nullcontext
+from contextvars import ContextVar
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, DecimalException, Inexact, localcontext
@@ -50,6 +51,7 @@ from deploy_vii.inputs.csv_text import decode_csv_text
 from deploy_vii.model._cells import CONTEXT, calc
 from deploy_vii.model.frame import Cell
 from deploy_vii.model.metrics import _ratio
+from deploy_vii.ocr_runtime import OcrSettings
 from deploy_vii.pdf_text import (
     ENCRYPTED_PDF_ERROR,
     extract_pdf_pages,
@@ -58,9 +60,9 @@ from deploy_vii.pdf_text import (
 )
 from deploy_vii.preparation import (
     NS,
-    OCR_MISSING,
     REL,
     WorkbookBudget,
+    has_ocr_unavailable_note,
     last_ocr_had_failure,
     ocr_pdf_pages,
     pdf_page_text,
@@ -69,6 +71,7 @@ from deploy_vii.preparation import (
     xml_part,
 )
 from deploy_vii.registry import audit_id, audited, modules, purpose
+from deploy_vii.runtime.ocr_environment import OcrOptions, configured_ocr_options
 from deploy_workflow.handoff_contract import (
     AdmittedSignalSet,
     SignalAuthorityRevoked,
@@ -119,7 +122,13 @@ from deploy_workflow.model.turn import (
     turn_to_json,
 )
 from deploy_workflow.platform_io import fsync_directory
-from deploy_workflow.prose_checks import _cells, _sections, _visible, lost_values
+from deploy_workflow.prose_checks import (
+    _cells,
+    _sections,
+    _visible,
+    lost_values,
+    redact_diagnostic_text,
+)
 from deploy_workflow.research.contracts import ResearchError
 from deploy_workflow.research.plan import (
     DepthTracker,
@@ -787,12 +796,14 @@ def _workbook_pages(raw: bytes) -> list[str]:
     return [*pages, "Cell comments\n" + "\n".join(comments)] if comments else pages
 
 
-# The page text of sources already read in this process, by the sha256 of their bytes and whether
-# the name makes them page records (.jsonl): the same bytes give the same pages. A run read each
+type _PageCacheKey = tuple[str, bool, bool, OcrSettings | None]
+
+
+# Cache pages by source hash, filename-based format and PDF OCR settings. A run read each
 # source once to prepare and once more for every module, and the connected reader once for every
 # report opened (about 9.6 s for a 250-page PDF each time; VERIFICATION.md 2026-11-18). The least
 # recently read go once the kept text passes the limit.
-class _PageTextCache(OrderedDict[tuple[str, bool, bool], tuple[str, ...]]):
+class _PageTextCache(OrderedDict[_PageCacheKey, tuple[str, ...]]):
     """In-memory page-text LRU; clearing it also resets transient OCR retry counters."""
 
     def clear(self) -> None:
@@ -800,10 +811,10 @@ class _PageTextCache(OrderedDict[tuple[str, bool, bool], tuple[str, ...]]):
         _OCR_TRANSIENT_FAILURES.clear()
 
 
-_PAGE_TEXT: OrderedDict[tuple[str, bool, bool], tuple[str, ...]] = _PageTextCache()
+_PAGE_TEXT: OrderedDict[_PageCacheKey, tuple[str, ...]] = _PageTextCache()
 _PAGE_TEXT_LOCK = threading.Lock()
 _PAGE_TEXT_CHARS = 50_000_000
-_OCR_TRANSIENT_FAILURES: dict[tuple[str, bool, bool], int] = {}
+_OCR_TRANSIENT_FAILURES: dict[_PageCacheKey, int] = {}
 _MAX_TRANSIENT_OCR_RETRIES = 2
 _MAX_TRANSIENT_TRACKED = 256
 
@@ -863,7 +874,7 @@ class _FailedOcrPages(tuple[str, ...]):
 
 
 def _record_page_cache(
-    key: tuple[str, bool, bool], pages: tuple[str, ...], *, transient_failure: bool
+    key: _PageCacheKey, pages: tuple[str, ...], *, transient_failure: bool
 ) -> None:
     cache = not transient_failure
     if transient_failure:
@@ -887,13 +898,17 @@ def _record_page_cache(
             chars -= sum(map(len, _PAGE_TEXT.popitem(last=False)[1]))
 
 
-def _page_cache_key(name: str, raw: bytes) -> tuple[str, bool, bool]:
-    return hashlib.sha256(raw).hexdigest(), name.endswith(".jsonl"), name.lower().endswith(".csv")
+def _page_cache_key(name: str, raw: bytes, settings: OcrSettings | None) -> _PageCacheKey:
+    digest = hashlib.sha256(raw).hexdigest()
+    if raw.startswith(b"%PDF"):
+        return digest, False, False, settings
+    return digest, name.endswith(".jsonl"), name.lower().endswith(".csv"), settings
 
 
 def seed_page_cache(name: str, raw: bytes, pages: Sequence[str]) -> None:
-    """Reuse an already verified extract under the original source's cache key."""
-    key = _page_cache_key(name, raw)
+    """Reuse the run's pinned text under the reader's cache key."""
+    options: OcrOptions = configured_ocr_options() if raw.startswith(b"%PDF") else {}
+    key = _page_cache_key(name, raw, options.get("settings"))
     with _PAGE_TEXT_LOCK:
         _record_page_cache(key, tuple(pages), transient_failure=False)
 
@@ -905,27 +920,28 @@ def _pages(name: str, raw: bytes) -> list[str]:
 
 def pages_with_status(name: str, raw: bytes) -> tuple[list[str], bool]:
     """Return the pages and whether incomplete OCR rules out a persistent pin."""
-    key = _page_cache_key(name, raw)
+    options: OcrOptions = configured_ocr_options() if raw.startswith(b"%PDF") else {}
+    key = _page_cache_key(name, raw, options.get("settings"))
     with _PAGE_TEXT_LOCK:
         kept = _PAGE_TEXT.get(key)
         if kept is not None:
             _PAGE_TEXT.move_to_end(key)
             return list(kept), isinstance(kept, _FailedOcrPages) or any(
-                OCR_MISSING in page for page in kept
+                has_ocr_unavailable_note(page) for page in kept
             )
     reset_last_ocr_failure()
-    pages = tuple(_read_pages(name, raw))  # outside the lock: one long file holds up no other
+    pages = tuple(_read_pages(name, raw, **options))  # extract outside the cache lock
     transient_failure = _transient_ocr_failure(
         raw, pages, ocr_failed=raw.startswith(b"%PDF") and last_ocr_had_failure()
     )
     with _PAGE_TEXT_LOCK:
         _record_page_cache(key, pages, transient_failure=transient_failure)
-    return list(pages), transient_failure or any(OCR_MISSING in p for p in pages)
+    return list(pages), transient_failure or any(has_ocr_unavailable_note(p) for p in pages)
 
 
-def _read_pages(name: str, raw: bytes) -> list[str]:
+def _read_pages(name: str, raw: bytes, **options: Unpack[OcrOptions]) -> list[str]:
     if raw.startswith(b"%PDF"):
-        return ocr_pdf_pages(raw, extract_pdf_pages(raw))
+        return ocr_pdf_pages(raw, extract_pdf_pages(raw), **options)
     if _is_workbook(raw):
         return _workbook_pages(raw)
     # a CSV is read as the portfolio export check reads it (UTF-8, else Windows-1252)
@@ -978,7 +994,7 @@ def pdf_cover_pages(raw: bytes, limit: int = 3) -> list[str]:
     """Read leading pages of a PDF up to ``limit`` (continuing until non-blank text is found)."""
     if limit < 1:
         raise ValueError("limit must be at least 1")
-    key = (hashlib.sha256(raw).hexdigest(), False, False)
+    key = _page_cache_key("", raw, configured_ocr_options().get("settings"))
     with _PAGE_TEXT_LOCK:
         kept = _PAGE_TEXT.get(key)
         if kept is not None:
@@ -1044,10 +1060,27 @@ def strip_citation_markers(text: str) -> tuple[str, int]:
     return out, count
 
 
+def _edit_pair(edit: object) -> tuple[object, object]:
+    if not isinstance(edit, dict):
+        return None, None
+    return edit.get("old"), edit.get("new")
+
+
+def _exact_edit_error(count: int, index: int) -> str:
+    if count == 1:
+        return ""
+    reason = (
+        "not found (0 matches)"
+        if count == 0
+        else f"matches {count} times; add surrounding context to match once"
+    )
+    return f"ERROR: edit {index}: old text {reason}"
+
+
 def _where(dropped: dict[str, str | int]) -> str:
     """A dropped value with the row label (a table row's first cell) or the first 60 characters of
     the line it was on, so the model can find it."""
-    context = str(dropped["context"])
+    context = redact_diagnostic_text(str(dropped["context"]))
     cells = [c.strip() for c in context.strip("|").split("|")] if context.startswith("|") else []
     label = cells[0] if cells and cells[0] else context[:60]
     return f"{dropped['value']} ({label}, line {dropped['previous_line']} of your previous draft)"
@@ -1451,6 +1484,7 @@ class ModuleTools:
         issuer_aliases: Sequence[str] = (),
         run_budget: RunWebBudget | None = None,
         audit_check: Check | None = None,
+        preparsed_pages: Mapping[str, list[str]] | None = None,
     ) -> None:
         self.task, self.directory, self.check = task, directory, check
         self.audit_check = audit_check
@@ -1475,8 +1509,10 @@ class ModuleTools:
         self.admitted_signal: AdmittedSignalSet = admitted_signal or AdmittedSignalSet()
         self._signal_authority_verifier = task.signal_verifier(signal_authority_verifier)
         self._on_admitted_signal = on_admitted_signal
+        if preparsed_pages is None:
+            preparsed_pages = _parsed_source_pages(task.sources)
         self.sources: dict[str, dict[str, Any]] = {
-            name: {"sha256": hashlib.sha256(raw).hexdigest(), "pages": _pages(name, raw)}
+            name: {"sha256": hashlib.sha256(raw).hexdigest(), "pages": preparsed_pages[name]}
             for name, raw in task.sources.items()
         }
         # Lookup is on for this module when it holds the run's one WebLookup. ``web`` is every page
@@ -2047,15 +2083,13 @@ class ModuleTools:
             return "ERROR: edits must be a non-empty list of {old, new} objects"
         original = text = self.draft.decode("utf-8")
         for i, edit in enumerate(edits, 1):
-            old, new = (
-                (edit.get("old"), edit.get("new")) if isinstance(edit, dict) else (None, None)
-            )
+            old, new = _edit_pair(edit)
             if not isinstance(old, str) or not old or not isinstance(new, str):
                 return f"ERROR: edit {i}: old must be nonempty text and new must be text"
             if self.strip_markers:  # the stored draft has none; the model may quote its own answer
                 old, new = strip_citation_markers(old)[0], strip_citation_markers(new)[0]
-            if text.count(old) != 1:
-                return f"ERROR: edit {i}: old text must occur exactly once"
+            if error := _exact_edit_error(text.count(old), i):
+                return error
             text = text.replace(old, new, 1)
         if text == original:
             return "ERROR: edits change nothing"
@@ -2889,12 +2923,31 @@ def _module_system(
     )
 
 
+def _parsed_source_pages(sources: Mapping[str, bytes]) -> dict[str, list[str]]:
+    return {name: _pages(name, raw) for name, raw in sources.items()}
+
+
+# Keep two-argument instrumentation of _init_module_tools working across concurrent runs.
+_pending_pages: ContextVar[tuple[HandoffTask, Mapping[str, list[str]]] | None] = ContextVar(
+    "_pending_pages", default=None
+)
+
+
+def _validated_page_counts(counts: Mapping[str, int]) -> dict[str, int]:
+    result = dict(counts)
+    for count in result.values():
+        if not isinstance(count, int) or isinstance(count, bool) or count < 0:
+            raise ValueError("source_pages counts must be non-negative integers")
+    return result
+
+
 def _seed_history(  # noqa: PLR0913 -- the seed's run data and exact first/repair input
     system: str,
     run: Run,
     module_id: str,
     source_hashes: Mapping[str, str],
     *,
+    source_pages: Mapping[str, int] | None = None,
     attempt: int = 1,
     feedback: tuple[str, ...] = (),
     draft: bytes | None = None,
@@ -2930,6 +2983,8 @@ def _seed_history(  # noqa: PLR0913 -- the seed's run data and exact first/repai
         "sources": source_hashes,
         "handoffs": {} if handoffs is None else handoffs,
     }
+    if source_pages is not None:
+        context["source_pages"] = _validated_page_counts(source_pages)
     return [Message("system", system), Message("user", dump_json(context))]
 
 
@@ -2942,6 +2997,7 @@ def first_handoff_reservation(  # noqa: PLR0913 -- the initial request and its p
     instructions: bytes,
     source_hashes: Mapping[str, str],
     *,
+    source_pages: Mapping[str, int] | None = None,
     config: str,
     max_output: int,
     effort: str,
@@ -2951,7 +3007,7 @@ def first_handoff_reservation(  # noqa: PLR0913 -- the initial request and its p
     CP-0 has no upstream handoffs and is offered only the base tools.
     """
     system = _module_system(instructions, searching=False, looking=False, compact=False)
-    history = _seed_history(system, run, "CP-0", source_hashes)
+    history = _seed_history(system, run, "CP-0", source_hashes, source_pages=source_pages)
     seed = redacted_request(Redactor(), TurnRequest(tuple(history), TOOLS, max_output, effort))
     return handoff_reservation_usd(config, len(_request_bytes(seed)), max_output)
 
@@ -3495,7 +3551,25 @@ class HandoffExecutor:
         client._count = counts[task.module_id]
         return client
 
-    def _init_module_tools(self, task: HandoffTask, folder: Path) -> ModuleTools:
+    def _init_with_pages(
+        self, task: HandoffTask, folder: Path, parsed_pages: Mapping[str, list[str]]
+    ) -> ModuleTools:
+        token = _pending_pages.set((task, parsed_pages))
+        try:
+            return self._init_module_tools(task, folder)
+        finally:
+            _pending_pages.reset(token)
+
+    def _init_module_tools(
+        self,
+        task: HandoffTask,
+        folder: Path,
+        *,
+        preparsed_pages: Mapping[str, list[str]] | None = None,
+    ) -> ModuleTools:
+        pending = _pending_pages.get()
+        if preparsed_pages is None and pending is not None and pending[0] is task:
+            preparsed_pages = pending[1]
         searching = web_search_offered(self.web_search, task.module_id, task.run.case_kind)
         looking = web_lookup_offered(self.web_lookup, task.module_id, task.run.case_kind)
         host_searching = looking and host_web_search_offered(
@@ -3534,6 +3608,7 @@ class HandoffExecutor:
             extra_protected_prose=_for_module_strings(self._extra_protected_prose, task.module_id),
             extra_protected_files=_for_module_strings(self._extra_protected_files, task.module_id),
             issuer_aliases=self._issuer_aliases,
+            preparsed_pages=preparsed_pages,
             run_budget=self._run_budget if looking else None,
             audit_check=self.audit_check,
         )
@@ -3607,11 +3682,14 @@ class HandoffExecutor:
             host_searching=host_searching,
             module_id=task.module_id,
         )
+        parsed_pages = _parsed_source_pages(task.sources)
+        source_pages = {name: len(pages) for name, pages in parsed_pages.items()}
         history = _seed_history(
             system,
             task.run,
             task.module_id,
             {name: hashlib.sha256(raw).hexdigest() for name, raw in task.sources.items()},
+            source_pages=source_pages,
             attempt=task.attempt,
             feedback=task.feedback,
             draft=task.draft,
@@ -3633,7 +3711,7 @@ class HandoffExecutor:
         self.written_after_compaction = None
         self._digest = digest
         self._record_first_prompt(task, len(encoded))
-        module = self._init_module_tools(task, folder)
+        module = self._init_with_pages(task, folder, parsed_pages)
         self._query_check = (
             (
                 # the run's own files only: retained web pages are public, not the run's material

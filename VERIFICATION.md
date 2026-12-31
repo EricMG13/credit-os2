@@ -4,6 +4,57 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-26 — CMD instructions for the Work PC
+
+- **Scope:** Windows release guide, Work PC setup and change-pack docs, and the guide's documentation checks. Base `b58fdcf7d`.
+- **Checked by inspection:** The requirements copy is verified before offline install. The approved ZIP is copied and checked before extraction, then verified again by the updater. First apply resumes with the staged or freshly verified copy. Update and rollback use the active release's Python updater, including recovery through `pending`. The settings and interpreter files use the existing launcher and startup contracts. `git diff --check` passed.
+- **Not verified:** The updated documentation tests and a Windows CMD rehearsal were not run. The previous hosted PowerShell rehearsal covers the earlier instructions.
+- **First hosted candidate:** [Combined check](https://github.com/EricMG13/credit-os2/actions/runs/51958295783) on `cd0cdc49d` passed 157 tests without skips and reported guide test formatting issues. The follow-up formats those assertions.
+- **Review repairs:** Claude Fable found that CMD could print a digest after a failed build or extract a ZIP after a failed approval check. The guide now gates both commands on success and reads the Admin invite's account path from the installation settings.
+- `task=work-pc-cmd-docs agent=codex route=codex/gpt-6/unknown/unknown fix-rounds=2 gates-first-pass=n`
+
+## 2026-12-25 — Office address as an IPv4 address (#1400; base `818037c11`, D1649, D1652)
+
+- **Scope:** `CREDIT_OS_HTTPS_ORIGIN` accepts `https://<IPv4>` with an optional port; the start line prints the address people open; README and Windows guide follow. The service still listens on loopback only.
+- **Checked:** Tests written first by a separate Sol session, 33 failing on the old code (`51809874780`), 203 passed with the affected suites and gates on `b0cf4b6a8` (`51811394995`). Edge on hosted Windows, behind an encrypted front at the runner's own IP address, ports 443 and 8443: invite, reload, Signal, diagnostics, sign-out and sign-in again work; the loopback address gets 403 (`51811398524`; screens looked at). Reviews of the code: Opus 5.5 xhigh approves; Sol xhigh had one Medium, unusable addresses such as `0.0.0.1` accepted, ruled Low by the coordinator (the app is only unreachable, as with any mistyped address). A final Opus architecture and security pass approves; its Medium (the Windows guide did not say that the front limits connections per client) and three Lows in the guide are fixed. Rewrite tournament: incumbent holds; sweep discovery: nothing registered. Commits after `b0cf4b6a8` change only README, the guide and this record.
+- **Not verified:** a certificate and a colleague's PC on an office network.
+- `task=office-ip-origin agent=mx-feature route=codex/gpt-6.2-sol/xhigh/ultrafast fix-rounds=2 gates-first-pass=y`
+
+## 2026-12-25 — Windows release stack (#1382, #1383, #1384, #1387, #1386, #1388–#1393; base `7be6a31ff`, D1610, D1611, D1619, D1623, D1624, D1626, D1627, D1629)
+
+- **Scope:** Eleven stacked PRs: runtime contract and preflight, one OCR choice for both PDF readers, verifiable release ZIP, Windows import and server repairs, start command, one owner per installation, offline update and rollback, Admin diagnostics, maintainer's guide, hosted rehearsal, last repairs. Ledger run `windows-release-20261224-83e9-cloud-r3-fast`, revision 2, no spend. Routes below name the writer from 24 December on (owner's instruction); `gpt-6.1-terra` high and `gpt-6-luna` medium wrote the first drafts of #1382–#1384. #1382 has 1,346 changed lines (owner exception, given at 897); every other PR has at most 800.
+- **Proofs on `9abe98fe2`, hosted Windows:** release rehearsal `51767147284`; guide followed in PowerShell 5.1 and 7 `51769225753`; text and scanned PDF in both readers `51767160162`; Windows tests, with long paths on and off, `51767156978` (358 passed, 1 skipped each time). Full suite on Linux `51767153292`: only the 7 failures of the approved base. The two commits after it change only the guide, its test and this record; the guide run is on `32fabee8d`.
+- **Reviews:** Two independent task reviews per slice (Sol xhigh, Opus 5.5 high or xhigh; the guide's first review had one), combined passes 1 (Astra high) and 2 (Opus 5.5 xhigh), security review (Opus 5.5 xhigh), architecture reviews (Fable high, Astra high: approve). Last High (requirements file without a trusted digest) and Mediums repaired in #1393 and re-reviewed: Opus approves; Sol's remaining Medium (an inherited HTTPS origin setting) is covered by the guide text approved in D1629 and named as a limit. Rewrite tournament: incumbents hold, judged by the coordinator. Sweep discovery: 13 Lows in the end batch.
+- **Fidelity:** Numbers of the text PDF and the scanned page match the hand-labelled values in both readers; in Edge the synthetic Northbridge review recognises its three documents and refuses a direct submission before the update, after it and after rollback. Diagnostics card looked at from hosted Windows screenshots at 1440×900 and 1920×1080.
+- **Accepted limits (D1627):** an update compares database layouts and reads run records, not every stored row; an old copy started again during a first install is not tested.
+- **Not verified:** a workplace computer and its package policy, a real Copilot sign-in, a live model run from an installed release. Rounds above 2 were each allowed by the owner (#1382, #1383: WR-106, WR-111, WR-170, D1610, D1611; #1387: D1623; #1389: D1624).
+- `task=windows-s1-runtime-contract agent=mx-feature route=codex-cloud/gpt-6.2-sol/xhigh/ultrafast fix-rounds=5 gates-first-pass=n` (PR #1382)
+- `task=windows-s2-ocr agent=mx-feature route=codex-cloud/gpt-6.2-sol/xhigh/ultrafast fix-rounds=5 gates-first-pass=n` (PR #1383)
+- `task=windows-s3-release agent=mx-feature route=codex-cloud/gpt-6.2-sol/xhigh/ultrafast fix-rounds=2 gates-first-pass=n` (PR #1384)
+- `task=windows-server-signal-import agent=mx-feature route=codex-cloud/gpt-6.2-sol/xhigh/ultrafast fix-rounds=3 gates-first-pass=n` (PR #1387)
+- `task=windows-s4-launch agent=mx-feature route=codex-cloud/gpt-6.2-sol/xhigh/ultrafast fix-rounds=2 gates-first-pass=n` (PR #1386)
+- `task=windows-s5a-ownership agent=mx-feature route=codex-cloud/gpt-6.2-sol/xhigh/ultrafast fix-rounds=2 gates-first-pass=n` (PR #1388)
+- `task=windows-s5b-update agent=mx-feature route=codex-cloud/gpt-6.2-sol/xhigh/ultrafast fix-rounds=3 gates-first-pass=n` (PR #1389)
+- `task=windows-s6-diagnostics agent=mx-feature route=codex-cloud/gpt-6.2-sol/xhigh/ultrafast fix-rounds=2 gates-first-pass=n` (PR #1390)
+- `task=windows-s7a-guide agent=mx-feature route=codex-cloud/gpt-6.2-sol/xhigh/ultrafast fix-rounds=2 gates-first-pass=n` (PR #1391)
+- `task=windows-s7b-rehearsal agent=mx-feature route=codex-cloud/gpt-6.2-sol/xhigh/ultrafast fix-rounds=1 gates-first-pass=n` (PR #1392)
+- `task=windows-live-use agent=mx-feature route=codex-cloud/gpt-6.2-sol/xhigh/ultrafast fix-rounds=1 gates-first-pass=n` (PR #1393)
+
+## 2026-12-25 — Work PC init checklist (#1399; base `818037c11`, D1649, D1652)
+
+- **Scope:** One init checklist replaces the staged go-live prompt and its five checklists: what the owner provides, what people can do when each function is live, what the app reads. Ruling, `TODO.md`, work-PC README and two docs tests follow. No product code. Over 800 changed lines by the owner's exception (D1652): most are deletions.
+- **Checked:** Every row and setting was read against the code by an independent Opus 5.5 xhigh review: 2 High, 6 Medium and a Low list, all fixed; its re-check approves. The review found four functions this release cannot turn live (Signal briefings, AI issuer matching, scheduled Bloomberg refresh, refresh of a Loans-layout book for paid runs), now named as such. The documentation tests pass on the combined tree with #1400 (`51813043153`, 437 passed); the PR checks run no Python tests.
+- **Not verified:** the checklist used on a work PC.
+- `task=work-pc-init-checklist agent=mx-feature route=codex/gpt-6.2-sol/xhigh/ultrafast fix-rounds=1 gates-first-pass=y`
+
+## 2026-12-26 — Signal briefings allowed (#1405; on #1399 and `main` `4ce0ed0dd`, D1654, D1663, D1669)
+
+- **Scope:** A new dated Signal AI ruling adds briefings to story labels and digests under the same USD 25 monthly cap; AI issuer matching stays off. The init checklist gains a Briefings row. The gate reads the newest ruling; one new test asks it about the real rulings folder. One product change in `signal/briefing_prep.py` (D1663): a focused web search that gives nothing usable always shows `no usable result`, whatever the cause; the cause goes to the server log, and the daily quota is read first.
+- **Checked:** Opus 5.5 xhigh review against the code: one Medium (a focused web search can send Tavily issuer names from a private watchlist or fund, and the ruling did not say so) and four Lows, all fixed and checked line by line by the coordinator. On `9b472172e` all Signal, ruling and documentation tests, 2,730 passed, 1 failed (`51852318729`); that one, `test_the_worst_store_with_issuers_at_their_limits_stays_under_the_cap`, fails the same way on the unchanged `818037c11` (`51853536360`). Gates and security check: 0 findings. D1663: the changed tests fail on the old code for the reported cause and pass on `946ea3e2e`; all Signal, ruling and documentation tests there, 2,804 passed and the same 1 failed (`51886287816`); gates and security check 0 findings. An Opus 5.5 xhigh security review of the change passes with two Lows, both fixed.
+- **Not verified:** a briefing written by a live model, a live Tavily search for one, and the changed wording on the page in a browser (the page prints the value it is given).
+- `task=signal-briefings-ruling agent=mx-feature route=codex/gpt-6.2-sol/xhigh/ultrafast fix-rounds=1 gates-first-pass=y`
+- `task=signal-search-outcome agent=mx-feature route=codex/gpt-6.2-sol/xhigh/ultrafast fix-rounds=0 gates-first-pass=n` (one older expectation still named the old value; it and the two Lows were fixed in one pass)
+
 ## 2026-12-22 — Remaining #1093 split PRs integrated: PR-B (#1261), PR-G (#1260), PR-F (#1259), PR-C (#1257), PR-E (#1256)
 
 - **Scope:** Single integration PR combining five disjoint reviewed `#1093` split PRs via merge commits (no rebase) onto `#1255` (`adb37740d`), closing originals linked after merge per `docs/rulings/2026-12-02-pr-manager.md`:
@@ -809,7 +860,7 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
 ## 2026-12-14 — The desk's updated RV sheet (PR #740, one PR on the owner's instruction)
 
 - **Scope:** the `Loans` + `Index & Sector RV` reader and its consumers (S1), the desk's RV columns on Coverage instruments (S2), and the run text of an RV workbook (S3), to [spec](docs/superpowers/specs/2026-12-14-rv-sheet-update.md) AK-V, AK-C and AK-T. Ledger runs `rv-sheet-v4-r3` to `-r7`, base `46b8fb5d0`.
-- **Fidelity:** expected values are the spec's invented figures, written as tests before the code by a separate agent. The frozen legacy, v2 and v3 reader keys pass unedited. Fixture only: the desk's own workbook is a work-PC check (`docs/work-pc/checklists/COVERAGE.md`).
+- **Fidelity:** expected values are the spec's invented figures, written as tests before the code by a separate agent. The frozen legacy, v2 and v3 reader keys pass unedited. Fixture only: the desk's own workbook is a work-PC check ([Coverage](docs/work-pc/WORK-PC-GO-LIVE-PROMPT.md#coverage)).
 - **Gates:** on `450801eb0`, merged with `main` `20f9173ad`: 2,432 Python tests in 75 named files passed, 1 skipped (Linux only); `quality_gate.py` with and without `--checks security`, and `lint-imports`, exit 0. On `0f288f339`, before that merge and with the same web code from this PR: web lint and typecheck exit 0; 13,784 web tests passed and 2 failed on an overloaded machine (one a 20-second timeout), then passed twice alone.
 - **Browser (seeded service, `0f288f339`):** AK-C2 holds; the issuer drawer shows 3Y DM and YTM rounded with the stored value as title, the fidelity check for that rounding. Impeccable critique: no P0 or P1. The connected proof passed 27 of 28 stages on the earlier `b2db0494a`; Edge's S1 selection marker stage missed its animation frame and is left to CI.
 - **Mutation (mutmut):** `rv_run_text.py` 164 mutants, 148 killed, 1 timeout, 15 survived: 3 gaps now tested, 12 judged equivalent. Ten functions of `rv_book.py`, 372 mutants, 350 killed, 22 survived: 10 gaps now tested, the rest judged equivalent or older. The rewritten `_parse_loans` 57 of 57 killed. The consumers (`issuer_field`, `_metric_fields`, `_recommendation_instrument`, `_present`): 97 of 227 survived a narrow test set, 84 on lines this PR left as they were. Of the 13 on rewritten lines, 4 are killed by wider tests, 1 is now tested (R10) and 8 are kept older behaviour with no test of its own: the name fallback to Loan Type, borrower or key (6) and text columns in comparisons (2). After the review fixes, 14 hand mutants of the new lines were all killed.
@@ -939,26 +990,3 @@ Docs only. `.agents/skills/pr-manager/SKILL.md` and `docs/rulings/2026-12-02-pr-
 - task=D600-skill agent=mx-scaffold route=claude/claude-sonnet-5-5/low/standard fix-rounds=0 gates-first-pass=y
 
 - 2026-12-12 Factory gaps S8 xloop per-role routing (global repo ~/.agents, a39e6ed, landed by owner O8): 8 tasks, max fix-rounds=1, gate.sh 0, 213 tests; ledger in ~/.agents/VERIFICATION.md; O5 (model-matrix, ~/.codex/agents/mx-precise.toml, memory notes) still with owner (D607).
-
-## 2026-12-12 — Factory gaps Plan 3, PR D (T4): model routes, record contracts, Codex agent fields (#619)
-
-Branch `claude/fg3-d-routing-prose`, base main `cbe62512d`. Docs and config only. Commits: `83b13b425` build; `e18396718` fix round 1; `1fccd0e41` PR-manager ledger wording and `mx-advisor` at medium (D601); `38f13875c` and `f0ec0771d` root-cause round (Luna); `1e80b8f7f` M13 (Sonnet).
-
-Writing method (D602, D603): a hook blocks Edit and Write into another worktree. The Sonnet edits in `83b13b425` (the two `.codex/agents` TOMLs, the PR-manager SKILL ledger text, the restored CLAUDE.md lines, the spec rows and the AGENTS.md Gemini id) and all of `1fccd0e41` (SKILL.md and the `mx-advisor.toml` effort) were written by Python and Bash replaces from the coordinator's worktree, around that hook. Their content was reviewed and kept by owner decision D603. From `38f13875c` on, every edit came from a session rooted in this worktree, through the writers' own edit tools.
-
-Reviews:
-- First head: Claude `mx-feature` and Astra high FAIL; fix round 1 (Sol).
-- Claude scoped re-review PASS; `mx-adversary` on the TOML model fields PASS (three Lows, owner items or fixed); `/security-review` clean.
-- Astra re-review of `1fccd0e41`: M13 open, H7 closed. `/code-review` there: two important findings and six nits.
-- Root-cause round (`mx-autonomous` plan; Luna for the prose, Sonnet for M13 because Codex's sandbox refuses `.agents/`): Astra high on M13 PASS; Claude `mx-feature` on Luna's files PASS, two Lows to the end batch (AGENTS.md:151 and CLAUDE.md:10 still say "Codex unavailable" where the spec says capacity or a refused dispatch; AGENTS.md:152 omits the D601 Codex-hosted advisor route).
-- `/code-review` on the final head and CI: recorded in the PR body.
-
-Gates on `1e80b8f7f`: `tests/test_repo_rules.py` 33 passed; `git diff --check` 0; both drift checks 0.
-
-Ledger:
-- `task=T4 agent=mx-scaffold route=codex/gpt-6-luna/medium/fast fix-rounds=2 gates-first-pass=n` (round 1 by Sol, `codex/gpt-6.2-sol/high/ultrafast`; round 2, the root-cause round, by Luna, not the fresh Sol writer CLAUDE.md names: a deviation on the run coordinator's routing instruction, "Luna and Sol write"; inside Codex's sandbox `test_tracked_raises_outside_a_checkout` fails; it passes outside the sandbox)
-- `task=T4-fallback agent=mx-scaffold route=claude/claude-sonnet-5-5/low/standard fix-rounds=2 gates-first-pass=y` (fallback: Codex's sandbox refuses writes under `.codex/` and `.agents/`)
-
-Parked: the D-06 auto-switch example nit and the two Lows above (end batch). Owner items: PR-manager SKILL.md lines 17, 57 and 73–75 (D600 follow-up); the two TOMLs' read-only rule is prose only.
-
-Not verified: no test covers the prose beyond `tests/test_repo_rules.py`; cloud sessions' reading of CLAUDE.md; xloop per-role routes until O8; the global `~/.claude` and `~/.codex` copies keep the old routes until O5.

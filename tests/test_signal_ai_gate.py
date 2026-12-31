@@ -246,6 +246,21 @@ def test_the_newest_ruling_by_its_dated_name_is_the_one_read(tmp_path, db):
     assert gate.ruling is None and "2026-12-01-signal-ai-pass.md" in gate.missing[0]
 
 
+def test_live_ruling_allows_briefings_without_ai_issuer_matching(tmp_path, db):
+    now = datetime(2026, 12, 25, 12, 0, tzinfo=UTC)
+    ai_ledger.set_cap(db, Decimal(25), now)
+    env = environ(tmp_path, CREDIT_OS_SIGNAL_ISSUER_CHECK="1")
+    gate = ai_gate.check(db, env, LIVE_RULINGS_ROOT, now)
+    assert gate.on
+    assert gate.ruling == LIVE_RULINGS_ROOT / "2026-12-25-signal-ai-pass.md"
+    assert gate.config_id == "copilot-luna-xhigh"
+    assert gate.ruled_cap == Decimal(25)
+    assert gate.allows("stories")
+    assert gate.allows("digest")
+    assert gate.allows("briefing")
+    assert gate.issuer_scope == ()
+
+
 def test_a_month_without_room_for_the_smallest_call_beside_settled_spend_is_capped(tmp_path, db):
     rulings = tmp_path / "rulings"
     write_ruling(rulings)

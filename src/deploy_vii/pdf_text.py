@@ -362,7 +362,7 @@ def _load_pypdfium2() -> tuple[_PdfiumModule, _PdfiumRawModule] | None:
     try:
         pdfium_mod = importlib.import_module("pypdfium2")
         pdfium_raw = importlib.import_module("pypdfium2.raw")
-    except ImportError:
+    except (ImportError, OSError):
         return None
     return cast(_PdfiumModule, pdfium_mod), cast(_PdfiumRawModule, pdfium_raw)
 

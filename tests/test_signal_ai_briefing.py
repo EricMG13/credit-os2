@@ -1002,7 +1002,7 @@ def test_ex3_prompt_injection_and_leak_guarded_web_search(tmp_path: Path) -> Non
                 _api(h, alice, "GET", f"/api/briefings/{bid}").body["runs"][0]["result"][
                     "lanes_status"
                 ]["web_search"]
-                == "blocked_leak_guard"
+                == "no usable result"
             )
             assert net.post_requests == []
 

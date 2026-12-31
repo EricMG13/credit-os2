@@ -186,7 +186,8 @@ def test_every_module_gets_routing_rules_once_right_after_transport_rules(every_
     assert set(every_module) == set(METHODS) - {"CP-8"}
     for module, text in every_module.items():
         assert text.count(cpos_launch.ROUTING_RULES) == 1, module
-        end = text.index(cpos_launch.TRANSPORT_RULES) + len(cpos_launch.TRANSPORT_RULES)
+        transport = cpos_launch.transport_rules(module)
+        end = text.index(transport) + len(transport)
         assert text[end:].startswith(cpos_launch.ROUTING_RULES), module
         assert text.index(cpos_launch.ROUTING_RULES) < text.index(cpos_launch.METHOD_MARK)
 
@@ -199,7 +200,8 @@ def test_every_pathways_modules_get_routing_rules_once_right_after_transport_rul
     assert texts
     for module, text in texts.items():
         assert text.count(cpos_launch.ROUTING_RULES) == 1, (pathway, module)
-        end = text.index(cpos_launch.TRANSPORT_RULES) + len(cpos_launch.TRANSPORT_RULES)
+        transport = cpos_launch.transport_rules(module)
+        end = text.index(transport) + len(transport)
         assert text[end:].startswith(cpos_launch.ROUTING_RULES), (pathway, module)
 
 
@@ -377,6 +379,8 @@ def test_no_check_reader_or_library_names_a_cut_or_routing_register():
     # `cp2_scorecard_block` names T2.7 only to tell CP-2 that its new T2.13 credit scorecard is not
     # the cut Financial Profile Scorecard, which stays unwritten (owner ruling R9, 2026-11-25).
     allowed.add(("cpos_launch_prompts.py", "T2.7"))
+    # transport_rules("CP-5") names CP-5's required T5.1 register, not CP-2A's cut T5.1.
+    allowed.add(("cpos_launch_prompts.py", "T5.1"))
     hits = []
     for ident in ids:
         pattern = re.compile(rf"(?<![A-Za-z0-9_.]){re.escape(ident)}(?![A-Za-z0-9_]|\.[0-9A-Za-z])")

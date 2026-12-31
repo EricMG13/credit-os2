@@ -1657,6 +1657,78 @@ def test_exempt_sections_need_no_lead_but_an_appendix_does(section: str) -> None
     assert "separate `Lead:" in issue
 
 
+def _tbl(*rows: str) -> str:
+    return "| M | V |\n| --- | --- |\n" + "\n".join(rows)
+
+
+def test_lead_allows_figures_backed_by_structured_tables_or_calculations() -> None:
+    lead = (
+        f"{_LEAD_DOC}- Lead: Management cover fell from 7.4x to 6.4x.\n"
+        "  **Cover compressed across the year.** Leverage drifted higher by 1.0x.\n"
+        "  Basis: Annual.pdf, page 2.\n\n"
+    )
+    tbl = _tbl("| Prior | 7.4x |", "| Now | 6.4x |")
+    assert lead_issues("CP-1B", f"{lead}### T1B.1 Management cover\n{tbl}") == ()
+    assert lead_issues("CP-1B", f"{lead}## Calculations\n\n{tbl}") == ()
+    doc_bn = f"{_LEAD_DOC}- Lead: Debt was USD 1.25bn.\n  **S.** Leverage rose 1.0x.\n"
+    assert lead_issues("CP-1B", f"{doc_bn}\n### T1\n{_tbl('| D | USD 1,250 million |')}") == ()
+
+
+def test_lead_refuses_bypasses_contradictions_fences_and_cross_table_bleed() -> None:
+    c64, b = _tbl("| C | 6.4x |"), "## Calculations\n\n"
+    tails = [f"### T1B.1\n{_tbl('| C | 7.4x |')}", f"## Sources\n{c64}", f" ## Sources\n{c64}"]
+    tails += [f"##\tGaps\n{c64}", f"### Sources\n{c64}", f"### Gap register\n{c64}"]
+    tails += [f"### forecast inputs (x)\n{c64}", f"### T1\n~~~\n{c64}\n~~~"]
+    tails += [f"{b}> Basis: stale 6.4x.", f"{b}**Basis:** stale 6.4x."]
+    tails += [f"### Analytical appendix\n- Lead: S.\n  Body.\n\n#### Key findings\n{c64}"]
+    tails += [f"### T1\n{p}| C | 6.4x |\n{p}| --- | --- |\n{p}| C | 6.4x |" for p in ("    ", "\t")]
+    tails += ["### T1\n| C | 6.4x |\n| D | 6.4x |", "### T1\n| --- | --- |\n| C | 6.4x |"]
+    t1 = _tbl("| D | 486 |", "| C | USD 100 million |")
+    t_bleed, bn = f"### T1\n{t1}\n\n### T2\n{_tbl('| F | EUR 5 million |')}", "1,249,000,000"
+    cases = [("Cover was 6.4x.", "Leverage rose 1.0x.", tail) for tail in tails]
+    de = f"### T1\n{_tbl('| D | EUR 1,249m |')}"
+    lf, cu = f"### T1\n{_tbl('| F | 1.24% |')}", f"### T1\n{_tbl('| C | -USD 100m |')}"
+    sf = (("USD 1.25bn", "USD 1.25 million"), ("USD 1.2bn", "USD 1.24 million"))
+    cases += [(f"Debt {a}.", f"Debt {b}.", f"### T1\n{_tbl(f'| D | {a} |')}") for a, b in sf]
+    cases += [("Debt was EUR 1.25bn.", f"Debt was USD {v}.", de) for v in ("1,249m", bn)]
+    cases += [("Leverage was 1.2%.", f"Leverage was 1.24{u}.", lf) for u in ("x", "bn")]
+    cases += [("FCF was -USD 100.", f"FCF was USD {v} million.", cu) for v in ("100", "100.4")]
+    cases += [
+        ("Leverage was 1.2x.", "Leverage was 1.24x.", f"### T1\n{_tbl('| L | 1.24x |')}"),
+        ("FCF was -$1.25bn.", "FCF was USD 1,249 million.", f"### T1\n{_tbl('| F | -$1,249m |')}"),
+        ("FCF was -USD 1.25bn.", f"FCF was USD {bn}.", f"### T1\n{_tbl('| F | -$1,249m |')}"),
+        ("FCF was $1.2bn.", "FCF was -USD 1,204 million.", f"### T1\n{_tbl('| F | -$1,204m |')}"),
+        ("FCF was -USD 1.2k.", "FCF was USD 1,204.", f"### T1\n{_tbl('| F | -$1,204 |')}"),
+        ("Debt was USD 486.", "Leverage rose 1.0x.", f"### T1\n{_tbl('| D | USD 486 million |')}"),
+        ("Debt was EUR 486mm.", "Leverage rose 1.0x.", t_bleed),
+        ("Rate was 4.88%.", "Interest rose 5%.", f"### T1\n{_tbl('| R | 100 (note: 4.88%) |')}"),
+    ]
+    for lead_txt, para_txt, tail in cases:
+        doc = f"{_LEAD_DOC}- Lead: {lead_txt}\n  **Summary.** {para_txt}\n\n{tail}\n"
+        assert "sign, unit and scale" in lead_issues("CP-1B", doc)[0], (lead_txt, tail)
+
+
+def test_lead_table_backing_flushes_units_between_separate_tables() -> None:
+    def sec(title: str, hdr: str, row: str = "Debt | 486") -> str:
+        return f"{title}\n| M | {hdr} |\n| --- | --- |\n| {row} |\n\n"
+
+    t1 = sec("### T1.1", "Value (USD million)", "Cash | 100")
+    t2_eur, t2_eurm = sec("### T1.2", "Value (EUR million)"), sec("### T1.2", "Value (EURm)")
+    t2_unit = "### T1.2\n| M | Unit | Value |\n| --- | --- | --- |\n| Debt | EURm | 486 |\n\n"
+    t2_mix = "### T1.2\n| M | Value |\n| --- | --- |\n| Debt | 486m |\n| Cash | EUR 10m |\n\n"
+    t2_bare = "### T1.2\n| M | Value |\n| --- | --- |\n| Debt | 486m |\n\n"
+    t2_pct = sec("### T1.2", "Margin (%)", "EBITDA margin | 25")
+    p12 = sec("### T1.1", "Page", "Note | 12") + sec("### T1.2", "Value (USD million)")
+    e, u = "Debt stood at EUR 486mm.", "Debt stood at USD 486mm."
+    checks = [(u, t1 + t2_eur, False), (e, t1 + t2_eur, True), (e, t2_eurm, True), (u, p12, True)]
+    checks += [(e, t2_unit, True), (u, t2_eurm, False), (e, t2_mix, False), (e, t2_bare, False)]
+    checks += [(f"EBITDA margin was {x}.", t1 + t2_pct, x == "25%") for x in ("USD 25mm", "25%")]
+    checks += [("Debt was USD 486mm.", t1 + sec("## Calculations", "Value (EUR million)"), False)]
+    for lead, tables, ok in checks:
+        doc = f"{_LEAD_DOC}- Lead: {lead}\n  **Summary.** Leverage rose 1.0x.\n\n{tables}"
+        assert (lead_issues("CP-1", doc) == ()) is ok
+
+
 @pytest.mark.parametrize(
     "passage",
     [

@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import shutil
 import signal
 import subprocess
 import sys
@@ -47,6 +48,21 @@ from deploy_workflow.research.websearch import SEARCH_API_KEY_ENV, WebSearchClie
 def test_pdf_worker_extracts_exact_text_with_platform_limits() -> None:
     extracted = pdf_extract.extract_pdf_text(_build_synthetic_pdf(["Resource limit control"]))
     assert extracted == pdf_extract.PdfExtractResult("Resource limit control", 1, False)
+
+
+def test_pdf_worker_leaves_package_sources_unchanged(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = Path(__file__).resolve().parents[1] / "src" / "deploy_workflow"
+    package = tmp_path / source.name
+    shutil.copytree(source, package, ignore=shutil.ignore_patterns("__pycache__"))
+    monkeypatch.setenv("PYTHONPATH", str(tmp_path))
+    monkeypatch.delenv("PYTHONDONTWRITEBYTECODE", raising=False)
+    before = set(package.rglob("*"))
+
+    extracted = pdf_extract.extract_pdf_text(_build_synthetic_pdf(["No bytecode"]))
+    assert extracted == pdf_extract.PdfExtractResult("No bytecode", 1, False)
+    assert set(package.rglob("*")) == before
 
 
 def test_windows_pdf_setup_denial_precedes_parser(

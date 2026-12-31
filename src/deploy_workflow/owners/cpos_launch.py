@@ -35,7 +35,7 @@ from decimal import Decimal, InvalidOperation
 from itertools import pairwise
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any, TypedDict, Unpack, cast
+from typing import Any, NamedTuple, TypedDict, Unpack, cast
 
 from pydantic import TypeAdapter
 
@@ -47,7 +47,7 @@ from deploy_vii.contracts import (
     PathwayId,
     Run,
 )
-from deploy_vii.preparation import OCR_ADDED_MARK, OCR_MARK, OCR_MISSING
+from deploy_vii.preparation import OCR_ADDED_MARK, OCR_MARK, has_ocr_unavailable_note
 from deploy_vii.registry import HybridMode, hybrid_order, is_audit_id, modules, plan
 from deploy_vii.report_view import _spec_of, pathways
 from deploy_workflow import (
@@ -100,6 +100,7 @@ from deploy_workflow.handoff_delivery import (
     MarkdownLayout,
     MarkdownRoute,
     comment_opener,
+    heading_of,
     hide_comments,
     hide_fenced,
     physical_lines,
@@ -293,6 +294,7 @@ from deploy_workflow.owners.cpos_launch_prompts import (
     READER_METADATA_RULES,
     READER_PERSONA,
     ROUTING_RULES,
+    SOURCES_PROVENANCE_CONTRACT,
     SOURCES_RULES,
     STRESS_BLOCK,
     TEST_DISTRESS_BLOCK,
@@ -306,6 +308,7 @@ from deploy_workflow.owners.cpos_launch_prompts import (
     cp2_scorecard_block,
     cp2a_pinned_block,
     scoped_cp2_scorecard_block,
+    transport_rules,
     voice_rules,
 )
 from deploy_workflow.owners.cpos_launch_review import _charge_notes, _print_review, _review_lines
@@ -358,6 +361,7 @@ from deploy_workflow.pptx_text import pptx_slides
 from deploy_workflow.prose_checks import (
     DATA_MODULES,
     READER_HEADINGS,
+    _strip_comments,
     figure_issues,
     findings_sentences,
     gap_severity_issues,
@@ -372,6 +376,7 @@ from deploy_workflow.research.weblookup import (
     Refused,
     _closes_fence,
     _fence_opener,
+    _unwrap_line,
     bare_host_problem,
     usable_user_agent,
 )
@@ -480,6 +485,7 @@ __all__ = [
     "has_scope",
     "host_request",
     "host_review_lines",
+    "instructions",
     "method_heading",
     "method_sections",
     "methods_for",
@@ -706,7 +712,7 @@ def _read_pinned_source_text(directory: Path, rel_name: str, expected_sha: str) 
         if not isinstance(row, dict) or type(row.get("page")) is not int or row["page"] != number:
             return None
         body = row.get("text")
-        if not isinstance(body, str) or "OCR failed:" in body or OCR_MISSING in body:
+        if not isinstance(body, str) or "OCR failed:" in body or has_ocr_unavailable_note(body):
             return None
         pages.append(body)
     return pages if any(page.strip() for page in pages) else None
@@ -835,7 +841,7 @@ def _pin_one_issuer_file(
     host: bool,
     origins: dict[str, str],
     read_pages: Callable[[str, bytes, bool], list[str]],
-) -> tuple[str, bytes, tuple[str, ...], bool, bool]:
+) -> tuple[str, bytes, tuple[str, ...], bool, bool, int]:
     if host and (not name.isprintable() or not os.path.realpath(path).isprintable()):
         # A host session reads both the source name and its resolved path in the request block:
         # a line break or control character in either could forge a line of it.
@@ -865,10 +871,12 @@ def _pin_one_issuer_file(
         tuple(pages[:FIRST_PAGES]),
         _has_readable_text(pages),
         is_html,
+        len(pages),
     )
 
 
 class _IssuerFileOptions(TypedDict, total=False):
+    page_counts: dict[str, tuple[str, int]]
     cover_only: bool
     host: bool
     unpinned_pdfs: frozenset[str]
@@ -940,7 +948,7 @@ def _issuer_files(
         ):
             ignored.append(name)
             continue
-        key, data, first_pages, readable_text, is_html = _pin_one_issuer_file(
+        key, data, first_pages, readable_text, is_html, page_count = _pin_one_issuer_file(
             path, name, host=host, origins=origins, read_pages=read_pages
         )
         covers[key] = (name, first_pages, readable_text)
@@ -949,6 +957,8 @@ def _issuer_files(
             pinned[key] = HandoffInput(path=f"source-text/{key}", sha256=_sha(data))
         else:
             pinned[key] = HandoffInput(path=os.path.relpath(path, directory), sha256=_sha(data))
+        if not cover_only and "page_counts" in options:
+            options["page_counts"][key] = (pinned[key].sha256, page_count)
     if not covers:
         raise LaunchRefused(f"--sources {folder}: no readable issuer file")
     return pinned, converted, tuple(ignored), covers
@@ -1579,6 +1589,19 @@ def _instructions(
     # CP-4's source gate reads its legal documents; Plan 3 (Primary scope) will read its run type.
     context: RunContext,
 ) -> bytes:
+    return instructions(run, module, routes, context=context)
+
+
+def instructions(
+    run: Run,
+    module: str,
+    routes: Sequence[MarkdownRoute] = (),
+    *,
+    context: RunContext | None = None,
+) -> bytes:
+    """Assemble a module prompt, including report selectors when routes are supplied."""
+    if module == "CP-4" and context is None:
+        raise ValueError("CP-4 instructions require the run context")
     asked: list[MarkdownRoute | OwnerTable] = [r for r in routes if r.module_id == module]
     # A report selector named like a reader passage (CP-2's `Key findings`) is that passage: it
     # is written once, as the passage, or the section would repeat and delivery would refuse it.
@@ -1615,9 +1638,13 @@ def _instructions(
         "mechanics. Keep every analytical duty. Method issuers are examples, never evidence.\n\n"
         f"Source `{CONTEXT_SOURCE_ID}` gives dated run settings and inputs, never issuer evidence. "
         "A blank input is missing.\n\n"
-        + (f"{_SOURCE_GATE}\n\n" if module == "CP-4" and no_legal_documents(context) else "")
+        + (
+            f"{_SOURCE_GATE}\n\n"
+            if module == "CP-4" and context is not None and no_legal_documents(context)
+            else ""
+        )
         + LIVE_READING
-        + TRANSPORT_RULES
+        + transport_rules(module)
         + ROUTING_RULES
         + scope
         + (PRESENCE_RULE if phases or has_scope(module, run.pathway) else "")
@@ -2111,14 +2138,49 @@ def _refuse_provider_settings(given: Mapping[str, bool]) -> None:
         raise LaunchRefused(f"--config host calls no provider and does not take {', '.join(named)}")
 
 
+def _pricing_file(directory: Path, relative: str) -> bytes:
+    # Issuer pins can start with ".." before the output directory exists.
+    path = Path(os.path.abspath(directory / relative))
+    for component in (*reversed(path.parents), path):
+        if component.is_symlink() or component.is_junction():
+            raise ValueError(f"pricing input crosses a symlink or junction: {component}")
+    return _read_regular_bytes(path)
+
+
+def _cp0_page_counts(
+    directory: Path,
+    sources: Mapping[str, HandoffInput],
+    staged: Mapping[str, bytes],
+    page_counts: Mapping[str, tuple[str, int]] | None = None,
+) -> dict[str, int]:
+    counts = {}
+    for name, spec in sources.items():
+        # Converted filings and refreshed workbooks are pinned before they reach disk.
+        if Path(spec.path).is_absolute():
+            raise ValueError(f"absolute pricing input path: {spec.path}")
+        if page_counts is not None and name in page_counts:
+            digest, count = page_counts[name]
+            if digest == spec.sha256 and type(count) is int and count > 0:
+                counts[name] = count
+                continue
+        raw = staged[spec.path] if spec.path in staged else _pricing_file(directory, spec.path)
+        if _sha(raw) != spec.sha256:
+            raise ValueError(f"cpos_input_changed: {name}")
+        counts[name] = len(_pages(name, raw))
+    return counts
+
+
 def _first_call_hold(  # noqa: PLR0913 - the run and the pricing inputs
     config: str,
     run: Run,
     texts: Mapping[str, bytes],
     sources: Mapping[str, HandoffInput],
     *,
+    directory: Path,
+    staged: Mapping[str, bytes],
     high: frozenset[str],
     web_search: bool,
+    page_counts: Mapping[str, tuple[str, int]] | None = None,
 ) -> Decimal:
     """What one call of the largest module counts against the cap while in flight. CP-0 can be
     sized now; later modules are estimated from their instructions, whose upstream handoffs are
@@ -2141,6 +2203,7 @@ def _first_call_hold(  # noqa: PLR0913 - the run and the pricing inputs
         run,
         texts["CP-0"],
         {name: spec.sha256 for name, spec in cp0_sources.items()},
+        source_pages=_cp0_page_counts(directory, cp0_sources, staged, page_counts),
         config=config,
         max_output=output_limit(config),
         effort="high" if "CP-0" in high else CONFIGS[config].effort,
@@ -2719,10 +2782,12 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
         requested_modules=requested,
         phase_selection=phase_selection,
     )
+    page_counts: dict[str, tuple[str, int]] = {}
     pinned, converted, ignored, covers = _issuer_files(
         folder,
         context_path,
         directory,
+        page_counts=page_counts,
         host=host,
         unpinned_pdfs=unpinned_pdfs,
         pinned_pdfs=pinned_pdfs or {},
@@ -2838,7 +2903,17 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
         ),
     }
     high = sent_at_high(config, high_modules, ordered)
-    hold = _first_call_hold(config, run, texts, own_sources, high=high, web_search=web_search)
+    hold = _first_call_hold(
+        config,
+        run,
+        texts,
+        own_sources,
+        directory=directory,
+        staged={**converted, **staged_rv, own_sources[CONTEXT_SOURCE_ID].path: raw_context},
+        page_counts=page_counts,
+        high=high,
+        web_search=web_search,
+    )
     frozen = held is not None or approved is not None
     direction_comparison = prior is not None
     if not host and prior is not None and history.runs:
@@ -3135,24 +3210,155 @@ def _cpnews_citation_issues(task: HandoffTask, text: str) -> tuple[str, ...]:
     )
 
 
-_OCR_NOTES = (f"[{OCR_MARK}", f"[{OCR_ADDED_MARK}")
+_OCR_SPLIT = re.compile(r"[^\s|]+")
+_OCR_SCALE_SFX = r"k|m|mm|mn|mio|mln|b|bn|bln|t|tn"
+_OCR_ISO_CI = (
+    "usd|eur|cad|gbp|chf|aud|jpy|sek|nok|dkk|pln|czk|cny|rmb|hkd|sgd|"
+    "nzd|mxn|brl|inr|krw|zar|huf|ron|twd"
+)
+_OCR_ISO_ALL = "|".join(sorted(CURRENCY_CODES | {"RMB", "BGN"}))
+_OCR_ISO_TOK = (
+    rf"(?:(?:{_OCR_SCALE_SFX})?(?-i:{_OCR_ISO_ALL})(?:{_OCR_SCALE_SFX})?"
+    rf"|(?i:{_OCR_ISO_CI})(?:{_OCR_SCALE_SFX})?)"
+)
+_OCR_SYM_CCY = rf"(?:[$€£¥₹\uffe5]|(?:[A-Za-z]{{1,3}})\$)(?:{_OCR_SCALE_SFX})?"
+_OCR_UNIT = re.compile(
+    rf"^(?:%|pct|pp|bps?|basis|points?|percentage|x|times|{_OCR_SCALE_SFX}|"
+    r"thousand|million|billion|trillion|years?|yrs?|months?|mos?|days?|notches?|"
+    rf"percent|turns?|pts?|p\.a\.?|dollars?|euros?|pounds?|(?-i:SFr|Fr\.?)|{_OCR_ISO_TOK})$",
+    re.IGNORECASE,
+)
+_OCR_CCY = re.compile(rf"^(?:[-+\u2212\u2013\u2014]|{_OCR_SYM_CCY})$", re.IGNORECASE)
+_OCR_FRACTION = re.compile(r"^\d+/\d+%?$")
+_OCR_QUARTER_TYPO = re.compile(r"^(?:o|qo)([1-4])$", re.IGNORECASE)
+_OCR_HEADER_UNIT_CUE = re.compile(
+    rf"\(\s*(?:in\s+)?(?:%|x|bps|years?|months?|(?:{_OCR_SYM_CCY}|{_OCR_ISO_TOK})"
+    rf"(?:\s+(?:in\s+)?(?:{_OCR_SCALE_SFX}|(?:thousand|million|billion|trillion)s?))?)\s*\)"
+    r"|\b(?:leverage|ebitda|coupon|tenor|margin|spread|yield|capex|revenue|debt|fcf"
+    r"|dscr|ltv|interest\s+coverage|multiple|cash|liquidity|net\s+sales"
+    r"|operating\s+profit|net\s+income|tier)\b",
+    re.IGNORECASE,
+)
+_INVENTORY_H3_CF = frozenset(
+    {"search log", "search coverage", "source coverage and gaps", "evidence search log"}
+)
+_INVENTORY_LABELS_CF = frozenset(
+    {"supplied issuer documents", "supplied issuer documents and prior analyses"}
+)
+_INVENTORY_BASIS_RE = re.compile(r"^\s*\*{0,2}basis\s*:", re.IGNORECASE)
+_INVENTORY_FINANCIAL_RE = re.compile(
+    rf"(?:{_OCR_SYM_CCY}\s*[-\u2212]?\d|\d\s*{_OCR_SYM_CCY}"
+    rf"|(?:^|[^A-Za-z]){_OCR_ISO_TOK}\s*[-\u2212]?\d|\d\s*{_OCR_ISO_TOK}(?![A-Za-z])"
+    rf"|\b(?-i:SFr|Fr\.?)\s*[-\u2212]?\d|\d\s*(?-i:SFr|Fr\.?)(?![A-Za-z])|\d\s*%"
+    r"|\d\s*(?:pct|percent|bps?|basis\s+points?|x|times|dollars?|euros?|pounds?"
+    r"|(?-i:m)|b|k|tn|mln|mio|bln|mm|mn|bn|thousand|million|billion|trillion)\b"
+    r"|\bbps\b|\d{1,3}(?:,\d{3})+|\d+\.\d+)",
+    re.IGNORECASE,
+)
+
+
+@dataclass(frozen=True, slots=True)
+class _OcrContext:
+    index: KeyIndex
+    ocr_pages: Mapping[str, frozenset[int]]
+    page_counts: Mapping[str, int]
+
+
+class _OcrSegment(NamedTuple):
+    line_no: int
+    text: str
+    row_src: str | None
+    is_inventory_row: bool
+
+
+def _clean_ocr_token(raw: str) -> str:
+    tok = raw.lstrip("\"'“‘«„[{")
+    while tok and (
+        tok[-1] in ",;:?!\"'”’»„/"
+        or (tok[-1] == "." and not re.search(r"\d\.\.$", tok))
+        or (tok[-1] == ")" and tok.count(")") > tok.count("("))
+        or (tok[-1] == "]" and tok.count("]") > tok.count("["))
+    ):
+        tok = tok[:-1]
+    return tok
+
+
+def _ocr_cue(tok: str) -> bool:
+    return bool(tok and (_OCR_CCY.fullmatch(tok) or _OCR_UNIT.fullmatch(tok)))
+
+
+def _join_ocr_token(tokens: Sequence[str], idx: int) -> tuple[bool, str]:
+    tok = tokens[idx]
+    prev_t = tokens[idx - 1] if idx > 0 else ""
+    next_t = tokens[idx + 1] if idx + 1 < len(tokens) else ""
+    prev_cue = prev_t if _ocr_cue(prev_t) else ""
+    is_k_space = re.fullmatch(r"\d{1,3}", tok) and re.fullmatch(r"\d{3}(?:[,.]\d+)?", next_t)
+    next_cue = next_t if (_ocr_cue(next_t) or _OCR_FRACTION.fullmatch(next_t) or is_k_space) else ""
+    if re.fullmatch(r"[0-9]", tok) and not (prev_cue or next_cue):
+        return True, tok
+    return False, "|".join(p for p in (prev_cue, tok, next_cue) if p).replace("\u2212", "-").lower()
+
+
+def _extract_ocr_tokens(
+    text: str, *, skip_quarter_for: str | None = None
+) -> tuple[frozenset[str], frozenset[str], frozenset[str]]:
+    tokens = [c for raw in _OCR_SPLIT.findall(text) if (c := _clean_ocr_token(raw))]
+    plain = frozenset(tok.replace("\u2212", "-").lower() for tok in tokens)
+    sig: set[str] = set()
+    bare1: set[str] = set()
+    for idx, tok in enumerate(tokens):
+        if not re.search(r"\d", tok):
+            continue
+        prev_t = tokens[idx - 1] if idx > 0 else ""
+        next_t = tokens[idx + 1] if idx + 1 < len(tokens) else ""
+        if (
+            skip_quarter_for is not None
+            and not _ocr_cue(prev_t)
+            and (qm := _OCR_QUARTER_TYPO.fullmatch(tok)) is not None
+            and re.fullmatch(r"20\d\d", next_t)
+            and re.search(rf"\bq{qm[1]}\s+{next_t}\b", skip_quarter_for, re.IGNORECASE) is not None
+        ):
+            continue
+        is_b1, item = _join_ocr_token(tokens, idx)
+        (bare1 if is_b1 else sig).add(item)
+    return frozenset(sig), frozenset(bare1), plain
+
+
+def _ocr_added_has_new_figure(page_text: str) -> bool:
+    """True when no-text-layer (`OCR_MARK`) or OCR-added text introduces a new figure."""
+    if f"[{OCR_MARK}" in page_text:
+        return True
+    marker = f"[{OCR_ADDED_MARK}"
+    if marker not in page_text:
+        return False
+    native, rest = page_text.split(marker, 1)
+    if "]" not in rest:
+        return True
+    ocr_added = rest.split("]", 1)[1]
+    nat_sig, nat_b1, nat_plain = _extract_ocr_tokens(native)
+    ocr_sig, ocr_b1, _ = _extract_ocr_tokens(ocr_added, skip_quarter_for=native)
+    if ocr_sig - (nat_sig | nat_plain) or (ocr_b1 and _OCR_HEADER_UNIT_CUE.search(ocr_added)):
+        return True
+    new_b1 = ocr_b1 - nat_b1 - nat_plain
+    return len(new_b1) >= 3 or bool(new_b1 and _OCR_HEADER_UNIT_CUE.search(native))
+
+
+def _ocr_pages_and_counts(task: HandoffTask) -> tuple[dict[str, frozenset[int]], dict[str, int]]:
+    found: dict[str, frozenset[int]] = {}
+    counts: dict[str, int] = {}
+    for name, raw in task.sources.items():
+        if raw.startswith(b"%PDF"):
+            ps = _pages(name, raw)
+            if pages := frozenset(n for n, t in enumerate(ps, 1) if _ocr_added_has_new_figure(t)):
+                found[name], counts[name] = pages, len(ps)
+    return found, counts
 
 
 def _ocr_pages(task: HandoffTask) -> dict[str, frozenset[int]]:
-    """For each PDF source the module was sent, the pages whose handoff text was read by OCR:
-    those carrying the fallback's note (`preparation.ocr_pdf_pages`). An image page where OCR
-    added nothing is not one: its figures come from the text layer."""
-    found: dict[str, frozenset[int]] = {}
-    for name, raw in task.sources.items():
-        if raw.startswith(b"%PDF"):
-            pages = frozenset(
-                number
-                for number, text in enumerate(_pages(name, raw), 1)
-                if any(note in text for note in _OCR_NOTES)
-            )
-            if pages:
-                found[name] = pages
-    return found
+    return _ocr_pages_and_counts(task)[0]
+
+
+_DEFAULT_OCR_PAGES = _ocr_pages
 
 
 _TABLE_SEP = re.compile(r":?-{3,}:?")
@@ -3217,26 +3423,61 @@ def _row_source(
     return sources.get(" ".join(cells[0].strip("`* ").split())) if cells else None
 
 
-def _ocr_segments(
-    lines: Sequence[str], source_names: Mapping[str, str]
-) -> Iterator[tuple[str, str | None]]:
+def _update_ocr_headings(line: str, headings: dict[int, str]) -> None:
+    stripped = line.lstrip(" ")
+    if len(line) - len(stripped) <= 3 and (heading := heading_of(stripped)) is not None:
+        level, title = heading
+        for lvl in range(level, 7):
+            headings.pop(lvl, None)
+        headings[level] = re.sub(r"[ \t]+#+[ \t]*$", "", title).strip().casefold()
+
+
+def _is_inventory_row(cells: Sequence[str], headings: Mapping[int, str]) -> bool:
+    h3, h4 = headings.get(3, ""), headings.get(4, "")
+    valid_heading = (h3 in _INVENTORY_H3_CF and not any(k in headings for k in (4, 5, 6))) or (
+        h3.startswith("analytical appendix")
+        and h4 == "search and disconfirmation record"
+        and not any(k in headings for k in (5, 6))
+    )
+    if headings.get(2, "") != "findings" or len(cells) < 2 or not valid_heading:
+        return False
+    first = cells[0].strip()
+    is_inv = (
+        first == "S00" and "search corpus" in cells[1].strip().casefold()
+    ) or first.casefold() in _INVENTORY_LABELS_CF
+    return is_inv and not any(
+        _INVENTORY_FINANCIAL_RE.search(cell) or _INVENTORY_BASIS_RE.match(cell) for cell in cells
+    )
+
+
+def _ocr_segments(lines: Sequence[str], source_names: Mapping[str, str]) -> Iterator[_OcrSegment]:
     headers: list[str] | None = None
-    for idx, line in enumerate(lines):
+    headings: dict[int, str] = {}
+    fence: tuple[str, int] | None = None
+    in_comment = False
+    for line_no, raw in enumerate(lines, 1):
+        line, fence, in_comment = _unwrap_line(raw, fence, in_comment)
+        if line is None:
+            headers = None
+            yield _OcrSegment(line_no, raw, None, False)
+            continue
         if not line.lstrip().startswith("|"):
             headers = None
-            yield line, None
+            _update_ocr_headings(line, headings)
+            yield _OcrSegment(line_no, line, None, False)
             continue
         cells = _table_cells(line)
-        if headers is None and idx + 1 < len(lines) and lines[idx + 1].lstrip().startswith("|"):
-            sep = _table_cells(lines[idx + 1])
+        if headers is None and line_no < len(lines) and lines[line_no].lstrip().startswith("|"):
+            sep = _table_cells(lines[line_no])
             if len(sep) == len(cells) and all(_TABLE_SEP.fullmatch(c) for c in sep):
                 headers = cells
                 continue
         if all(_TABLE_SEP.fullmatch(c) for c in cells):
             continue
         row_src = _row_source(cells, headers, source_names)
+        inv = _is_inventory_row(cells, headings)
         for col_index, cell in enumerate(cells):
-            yield cell, row_src if col_index > 0 else None
+            yield _OcrSegment(line_no, cell, row_src if col_index > 0 else None, inv)
 
 
 def _citation_ends(segment: str, index: KeyIndex) -> dict[int, int]:
@@ -3249,30 +3490,59 @@ def _citation_ends(segment: str, index: KeyIndex) -> dict[int, int]:
     return ends
 
 
+def _bounded_citation_snippet(segment: str, pos: int, end_pos: int | None) -> str:
+    raw = segment[pos : end_pos if end_pos is not None else min(len(segment), pos + 60)]
+    cleaned = " ".join(raw.replace("`", "").replace("\r", " ").replace("\n", " ").split())
+    return cleaned if len(cleaned) <= 60 else f"{cleaned[:57].rstrip()}..."
+
+
 def _scan_ocr_segment(
-    segment: str,
-    index: KeyIndex,
-    ocr_pages: Mapping[str, frozenset[int]],
-    row_src: str | None,
-    flagged: dict[tuple[str, int], None],
+    segment: _OcrSegment,
+    context: _OcrContext,
+    flagged: dict[tuple[str, int], list[tuple[int, str]]],
 ) -> None:
-    marked, groups = _ocr_marks(segment)
+    marked, groups = _ocr_marks(segment.text)
     if marked:
         return
-    ends = _citation_ends(segment, index) if groups else {}
-    row_key = Resolved(row_src, None, row_src) if row_src else None
-    for pos, loc in scan(segment, index, row_key=row_key):
+    ends = _citation_ends(segment.text, context.index)
+    row_key = Resolved(segment.row_src, None, segment.row_src) if segment.row_src else None
+    for pos, loc in scan(segment.text, context.index, row_key=row_key):
         if loc["kind"] != "issuer_page":
             continue
-        target = loc["source"]
-        first = loc["page"]
-        if target is None or first is None or target not in ocr_pages:
+        target, first, page_end = loc["source"], loc["page"], loc["page_end"]
+        if target is None or first is None or target not in context.ocr_pages:
             continue
-        end_pos = ends.get(pos, pos + 1)
-        if any(start < end_pos <= end for start, end in groups):
+        end_pos = ends.get(pos)
+        group_end = end_pos if end_pos is not None else pos + 1
+        if any(start < group_end <= end for start, end in groups):
             continue
-        span = range(first, (loc["page_end"] or first) + 1)
-        flagged |= {(target, n): None for n in sorted(ocr_pages[target]) if n in span}
+        if (
+            segment.is_inventory_row
+            and not segment.text.strip().startswith(BASIS_LINE)
+            and BASIS_LINE not in segment.text
+            and first == 1
+            and page_end is not None
+            and page_end == context.page_counts.get(target)
+            and page_end >= 3
+        ):
+            continue
+        span = range(first, (page_end or first) + 1)
+        site = (segment.line_no, _bounded_citation_snippet(segment.text, pos, end_pos))
+        for number in sorted(context.ocr_pages[target]):
+            if number in span and site not in (sites := flagged.setdefault((target, number), [])):
+                sites.append(site)
+
+
+def _format_ocr_issue(name: str, number: int, sites: Sequence[tuple[int, str]]) -> str:
+    shown = ", ".join(f"line {line_no} ({snippet})" for line_no, snippet in sites[:3])
+    extra = f", +{len(sites) - 3} more" if len(sites) > 3 else ""
+    site_note = f" Unmarked citations: {shown}{extra}." if sites else ""
+    return (
+        f"`{name}` page {number} was read by OCR, so its figures may be misread: check each "
+        "figure taken from it against the original's arithmetic or another page, then add "
+        f"`; {BASIS_OCR}` as its own item after the citation in the Basis line or Source cell, "
+        f"as in `{name}, page {number}; {BASIS_OCR}`.{site_note}"
+    )
 
 
 def _ocr_citation_issues(task: HandoffTask, text: str) -> tuple[str, ...]:
@@ -3285,22 +3555,358 @@ def _ocr_citation_issues(task: HandoffTask, text: str) -> tuple[str, ...]:
     prior = task.prior_issues
     if prior == ():
         return ()  # accepted before: nothing to repeat, and no page is read again for it
-    ocr_pages = _ocr_pages(task)
+    if _ocr_pages is _DEFAULT_OCR_PAGES:
+        ocr_pages, page_counts = _ocr_pages_and_counts(task)
+    else:
+        ocr_pages = _ocr_pages(task)
+        page_counts = {
+            name: len(_pages(name, raw))
+            for name in ocr_pages
+            if (raw := task.sources.get(name)) is not None and raw.startswith(b"%PDF")
+        }
     if not ocr_pages:
         return ()
-    index = key_index(tuple(sorted(task.sources)))
+    context = _OcrContext(key_index(tuple(sorted(task.sources))), ocr_pages, page_counts)
     source_names = {" ".join(name.split()): name for name in task.sources}
-    flagged: dict[tuple[str, int], None] = {}
-    for segment, row_src in _ocr_segments(text.splitlines(), source_names):
-        _scan_ocr_segment(segment, index, ocr_pages, row_src, flagged)
-    issues = (
-        f"`{name}` page {number} was read by OCR, so its figures may be misread: check each "
-        "figure taken from it against the original's arithmetic or another page, then add "
-        f"`; {BASIS_OCR}` as its own item after the citation in the Basis line or Source cell, "
-        f"as in `{name}, page {number}; {BASIS_OCR}`."
-        for name, number in sorted(flagged)
+    flagged: dict[tuple[str, int], list[tuple[int, str]]] = {}
+    for seg in _ocr_segments(physical_lines(text), source_names):
+        _scan_ocr_segment(seg, context, flagged)
+    return tuple(
+        _format_ocr_issue(name, number, sites)
+        for (name, number), sites in sorted(flagged.items())
+        if prior is None
+        or any(i.startswith(f"`{name}` page {number} was read by OCR") for i in prior)
     )
-    return tuple(issue for issue in issues if prior is None or issue in prior)
+
+
+def _visible_source_lines(text: str) -> Iterator[tuple[str, tuple[int, str] | None]]:
+    fence = None
+    in_comment = False
+    for raw in physical_lines(text):
+        line, fence, in_comment = _unwrap_line(raw, fence, in_comment)
+        if line is None:
+            continue
+        # _unwrap_line preserves table-id comments for other consumers.
+        line, _ = _strip_comments(line, False)
+        stripped = line.lstrip()
+        heading = heading_of(stripped) if len(line) - len(stripped) <= 3 else None
+        yield line, heading
+
+
+def _source_lines(text: str) -> tuple[list[str], list[str]]:
+    """Keep subsections, ignoring hidden headings and examples."""
+    ordinal_lines: list[str] = []
+    handoff_lines: list[str] = []
+    inside = False
+    for line, heading in _visible_source_lines(text):
+        if heading and heading[0] <= 2:
+            if inside:
+                break
+            inside = heading == (2, "Sources")
+        elif inside:
+            ordinal_lines.append(line)
+            handoff_lines.append("" if heading else line)
+    return ordinal_lines, handoff_lines
+
+
+_SOURCE_DIGEST = re.compile(r"(?<![0-9a-fA-F])[0-9a-fA-F]{64}(?![0-9a-fA-F])")
+_PRODUCER_HEADERS = frozenset({"producer", "module", "handoff", "upstream", "code", "module code"})
+_NON_OWNER_HEADERS = frozenset({"use", "notes", "note", "date", "document date"})
+_LIST_ITEM = re.compile(r"^(\s*)(?:[-+*]|\d+[.)])\s")
+
+
+def _is_table_separator(line: str) -> bool:
+    stripped = line.strip()
+    if "|" not in stripped:
+        return False
+    cells = _table_cells(stripped if stripped.startswith("|") else "|" + stripped)
+    return bool(cells) and all(re.fullmatch(r":?-+:?", cell.strip()) for cell in cells)
+
+
+def _is_descriptive_column(col: int, label: str, digest_col: int) -> bool:
+    return label == "document" or (col < min(digest_col, 2) and label not in _NON_OWNER_HEADERS)
+
+
+def _ordered_owners(cells: list[str], headers: list[str], index: int) -> tuple[str, str, str]:
+    primary: list[str] = []
+    source: list[str] = []
+    fallback: list[str] = []
+    for col, (label, cell) in enumerate(zip(headers, cells, strict=False)):
+        if label in _PRODUCER_HEADERS:
+            primary.append(cell)
+        elif label == "source":
+            source.append(cell)
+        elif _is_descriptive_column(col, label, index):
+            fallback.append(cell)
+    return " ".join(primary), " ".join(source), " ".join(fallback)
+
+
+def _table_source_fields(cells: list[str], headers: list[str]) -> tuple[str, str, str, str]:
+    if headers:
+        index = headers.index("sha256")
+        owners = _ordered_owners(cells, headers, index)
+        return *owners, cells[index] if index < len(cells) else ""
+    # Historical rows put the digest before any use notes.
+    for index, cell in enumerate(cells):
+        if _SOURCE_DIGEST.search(cell):
+            return "", "", " ".join(cells[: min(index, 2)]), cell
+    return "", "", "", ""
+
+
+def _line_indent(line: str) -> int:
+    return len(line[: len(line) - len(line.lstrip())].expandtabs(4))
+
+
+def _has_entity(line: str, producers: re.Pattern[str], pinned: re.Pattern[str] | None) -> bool:
+    return bool(producers.search(_strip_pinned(line, pinned))) or bool(
+        pinned and pinned.search(line)
+    )
+
+
+def _pop_stack(stack: list[tuple[int, bool, list[str]]], min_indent: int) -> Iterator[str]:
+    while stack and stack[-1][0] >= min_indent:
+        _, _, parts = stack.pop()
+        yield " ".join(parts)
+
+
+def _add_list_item(
+    stack: list[tuple[int, bool, list[str]]],
+    indent: int,
+    bullet: re.Match[str],
+    producers: re.Pattern[str],
+    pinned: re.Pattern[str] | None,
+) -> None:
+    line = bullet.string
+    owns = _has_entity(line, producers, pinned)
+    # A Use property can mention a downstream producer without starting a handoff.
+    is_use = line[bullet.end() :].lstrip().lower().startswith("use:")
+    if is_use and not _SOURCE_DIGEST.search(line) and not (pinned and pinned.search(line)):
+        owns = False
+    if not owns and stack and stack[-1][1]:
+        stack[-1][2].append(line.strip())
+    else:
+        stack.append((indent, owns, [line]))
+
+
+def _join_list_items(
+    lines: list[str], producers: re.Pattern[str], pinned: re.Pattern[str] | None
+) -> Iterator[str]:
+    stack: list[tuple[int, bool, list[str]]] = []
+    for line in lines:
+        if not line.strip() or "|" in line:
+            yield from _pop_stack(stack, -1)
+            yield line
+            continue
+
+        bullet = _LIST_ITEM.match(line)
+        indent = len(bullet[1].expandtabs(4)) if bullet else _line_indent(line)
+        yield from _pop_stack(stack, indent)
+        if bullet:
+            _add_list_item(stack, indent, bullet, producers, pinned)
+        elif (
+            stack
+            and stack[-1][1]
+            and not (producers.search(_strip_pinned(line, pinned)) and _SOURCE_DIGEST.search(line))
+        ):
+            stack[-1][2].append(line.strip())
+        else:
+            yield line
+    yield from _pop_stack(stack, -1)
+
+
+def _source_fields(
+    lines: list[str], producers: re.Pattern[str], pinned: re.Pattern[str] | None
+) -> Iterator[tuple[str, str, str, str]]:
+    headers: list[str] = []
+    for line in _join_list_items(lines, producers, pinned):
+        if _is_table_separator(line):
+            continue
+        if "|" not in line or _LIST_ITEM.match(line):
+            headers = []
+            yield "", "", line, line
+            continue
+        cells = _table_cells(line if line.lstrip().startswith("|") else "|" + line)
+        labels = [cell.strip("*_` ").lower() for cell in cells]
+        if "sha256" in labels and not _SOURCE_DIGEST.search(line):
+            headers = labels
+            continue
+        yield _table_source_fields(cells, headers)
+
+
+def _pinned_pattern(names: Sequence[str]) -> re.Pattern[str] | None:
+    ordered = sorted((name for name in names if name), key=len, reverse=True)
+    if not ordered:
+        return None
+    escaped = "|".join(map(re.escape, ordered))
+    return re.compile(
+        rf"(?<![A-Za-z0-9./-])(?<![A-Za-z0-9]_)(?:{escaped})"
+        rf"(?![A-Za-z0-9/-]|\.(?=[A-Za-z0-9_./-])|_(?=[A-Za-z0-9]))"
+    )
+
+
+def _strip_pinned(text: str, pattern: re.Pattern[str] | None) -> str:
+    return pattern.sub(" ", text) if pattern else text
+
+
+def _ordinal_issues(lines: list[str], sources: Mapping[str, bytes]) -> Iterator[str]:
+    body = _strip_pinned("\n".join(lines), _pinned_pattern(list(sources)))
+    locators = re.findall(r"(?<![A-Za-z0-9.-])(?<![A-Za-z0-9]_)input-\d+(?:/[^\s|`,)]*)?", body)
+    for locator in dict.fromkeys(match.rstrip("*_") for match in locators):
+        yield f"Replace `{locator}` in ## Sources with the module code or exact file name."
+
+
+def _pinned_digests(
+    owner: str, pinned: re.Pattern[str], sources: Mapping[str, bytes], hashes: dict[str, str]
+) -> Iterator[tuple[int, str]]:
+    for pin in pinned.finditer(owner):
+        filename = pin.group()
+        if filename not in hashes:
+            hashes[filename] = _sha(sources[filename])
+        yield pin.start(), hashes[filename]
+
+
+def _discard_pinned_digests(
+    owner: str,
+    pins: Iterator[tuple[int, str]],
+    digests: set[str],
+    expected: str | None,
+    producers: re.Pattern[str],
+) -> None:
+    for start, digest in pins:
+        if digest == expected:
+            continue
+        digests.discard(digest)
+        # A leading prior file owns the row even if its description repeats a code.
+        if expected and not producers.search(owner[:start]):
+            digests.discard(expected)
+
+
+def _row_producer(
+    primary: str,
+    source: str,
+    fallback: str,
+    producers: re.Pattern[str],
+    pinned: re.Pattern[str] | None,
+) -> tuple[re.Match[str] | None, str]:
+    explicit = producers.search(_strip_pinned(primary, pinned))
+    if explicit:
+        return explicit, "primary"
+    if pinned and pinned.search(source):
+        return None, ""
+    match = producers.search(source)
+    if match:
+        return match, "source"
+    match = producers.search(_strip_pinned(fallback, pinned))
+    return (match, "fallback") if match else (None, "")
+
+
+def _handoff_rows(
+    lines: list[str], required: Mapping[str, str], sources: Mapping[str, bytes]
+) -> Iterator[tuple[str, set[str]]]:
+    codes = "|".join(map(re.escape, sorted(required, key=len, reverse=True)))
+    producers = re.compile(
+        rf"(?<![A-Za-z0-9/\\-])(?<![A-Za-z0-9][._])"
+        rf"(?:{codes}|CP-[A-Z0-9]+(?:-[A-Z0-9]+)*)"
+        rf"(?![A-Za-z0-9/\\-]|[._](?=[A-Za-z0-9]))"
+    )
+    pinned = _pinned_pattern(list(sources.keys() - required.keys() - {CONTEXT_SOURCE_ID}))
+    pinned_hashes: dict[str, str] = {}
+    for primary, source, fallback, field in _source_fields(lines, producers, pinned):
+        producer, role = _row_producer(primary, source, fallback, producers, pinned)
+        if not producer:
+            continue
+        name = producer.group()
+        digests = set(_SOURCE_DIGEST.findall(field))
+        expected = required.get(name)
+        if pinned and role == "fallback":
+            pins = _pinned_digests(fallback, pinned, sources, pinned_hashes)
+            _discard_pinned_digests(fallback, pins, digests, expected, producers)
+        yield name, digests
+
+
+def _paired_handoff_issues(
+    lines: list[str], required: Mapping[str, str], sources: Mapping[str, bytes]
+) -> Iterator[str]:
+    matched: set[str] = set()
+    for name, digests in _handoff_rows(lines, required, sources):
+        expected = required.get(name)
+        if expected in digests:
+            matched.add(name)
+            digests.remove(expected)
+        if digests and (expected or digests.intersection(required.values())):
+            yield f"Correct the conflicting sha256 for {name} in ## Sources."
+    for name in required:
+        if name not in matched:
+            yield f"List the current {name} handoff with its exact sha256."
+
+
+def _handoff_source_issues(task: HandoffTask, text: str) -> Iterator[str]:
+    instructions = task.instructions
+    head = instructions if isinstance(instructions, str) else instructions.decode("utf-8")
+    required = {name: _sha(raw) for name, raw in task.handoffs.items() if not is_audit_id(name)}
+    if SOURCES_PROVENANCE_CONTRACT not in head:
+        for name, digest in required.items():
+            if digest not in text:
+                yield f"List the current {name} handoff with its exact sha256."
+        return
+    ordinal_lines, handoff_lines = _source_lines(text)
+    yield from _ordinal_issues(ordinal_lines, task.sources)
+    if required:
+        yield from _paired_handoff_issues(handoff_lines, required, task.sources)
+
+
+def _checker_task(task: HandoffTask) -> HandoffTask:
+    """The carry and method checks consume the original UTF-8 instruction bytes."""
+    if isinstance(task.instructions, str):
+        return HandoffTask(**{**vars(task), "instructions": task.instructions.encode("utf-8")})
+    return task
+
+
+def _source_issues(task: HandoffTask, text: str) -> list[str]:
+    issues = list(_source_gate_issues(task, text))  # first: a gated draft is rewritten
+    if task.run.as_of.isoformat() not in text:
+        issues.append(f"State the as-of date {task.run.as_of} in ## Request.")
+    issues.extend(_handoff_source_issues(task, text))
+    evidence = {_sha(v) for k, v in task.sources.items() if k != CONTEXT_SOURCE_ID}
+    if not any(digest in text for digest in evidence):
+        issues.append("List each issuer source relied on with its exact name and sha256.")
+    return issues
+
+
+def _adapter_issue(
+    layout: MarkdownLayout,
+    task: HandoffTask,
+    routes: tuple[MarkdownRoute, ...],
+    raw: bytes,
+    faults: Sequence[str],
+) -> str | None:
+    try:
+        if routes:
+            own = layout.model_copy(
+                update={
+                    "blocks": tuple(dict.fromkeys(r.block_id for r in routes)),
+                    "routes": routes,
+                    "front": tuple(r for r in layout.front if r.module_id == task.module_id),
+                }
+            )
+            with tempfile.TemporaryDirectory() as temporary:
+                (Path(temporary) / "answer.md").write_bytes(raw)
+                answer = HandoffInput(path="answer.md", sha256=_sha(raw))
+                delivery = DeliveryRequest(
+                    run=task.run, handoffs={task.module_id: answer}, layout=own
+                )
+                markdown_files(delivery, Path(temporary))
+        else:
+            require_issuer(
+                task.run, layout.issuer_aliases, task.module_id, raw.decode("utf-8").splitlines()
+            )
+            literal_module(task.module_id, raw)
+    except ValueError as error:
+        # its table error, listed below: the same text, or with the scan's hint after it
+        listed = any(f in (str(error), str(error) + BLANK_SPLITS) for f in faults)
+        if not listed:
+            return f"The report adapter refused this handoff: {error}"
+    return None
 
 
 def checker(layout: MarkdownLayout) -> Check:
@@ -3310,15 +3916,8 @@ def checker(layout: MarkdownLayout) -> Check:
 
     def check(task: HandoffTask, raw: bytes) -> tuple[str, ...]:
         text = raw.decode("utf-8")
-        issues = list(_source_gate_issues(task, text))  # first: a gated draft is rewritten
-        if task.run.as_of.isoformat() not in text:
-            issues.append(f"State the as-of date {task.run.as_of} in ## Request.")
-        for name, handoff in task.handoffs.items():
-            if not is_audit_id(name) and _sha(handoff) not in text:
-                issues.append(f"List the current {name} handoff with its exact sha256.")
-        evidence = {_sha(v) for k, v in task.sources.items() if k != CONTEXT_SOURCE_ID}
-        if not any(digest in text for digest in evidence):
-            issues.append("List each issuer source relied on with its exact name and sha256.")
+        issues = _source_issues(task, text)
+        task = _checker_task(task)
         issues += [
             *prose_issues(
                 text,
@@ -3341,32 +3940,9 @@ def checker(layout: MarkdownLayout) -> Check:
             )
         routes = tuple(r for r in layout.routes if r.module_id == task.module_id)
         faults = table_faults(text)  # every malformed table, so one review names them all
-        refused = False
-        try:
-            if routes:
-                own = layout.model_copy(
-                    update={
-                        "blocks": tuple(dict.fromkeys(r.block_id for r in routes)),
-                        "routes": routes,
-                        "front": tuple(r for r in layout.front if r.module_id == task.module_id),
-                    }
-                )
-                with tempfile.TemporaryDirectory() as temporary:
-                    (Path(temporary) / "answer.md").write_bytes(raw)
-                    answer = HandoffInput(path="answer.md", sha256=_sha(raw))
-                    delivery = DeliveryRequest(
-                        run=task.run, handoffs={task.module_id: answer}, layout=own
-                    )
-                    markdown_files(delivery, Path(temporary))
-            else:
-                require_issuer(task.run, layout.issuer_aliases, task.module_id, text.splitlines())
-                literal_module(task.module_id, raw)
-        except ValueError as error:
-            # its table error, listed below: the same text, or with the scan's hint after it
-            listed = any(f in (str(error), str(error) + BLANK_SPLITS) for f in faults)
-            if not listed:
-                refused = True
-                issues.append(f"The report adapter refused this handoff: {error}")
+        refusal = _adapter_issue(layout, task, routes, raw, faults)
+        if refusal:
+            issues.append(refusal)
         issues += [
             *faults,
             *[
@@ -3384,7 +3960,7 @@ def checker(layout: MarkdownLayout) -> Check:
             *_pinned_scenario_issues(task, text),
             *_designation_issues(task, text),
         ]
-        if not (_blocked_at_gate(text) or refused):
+        if not (_blocked_at_gate(text) or refusal):
             issues += parser_parity_issues(text, faults, issues)
         pin = f"\n\n{cpos_forecast.FORECAST_LINES_PIN}.".encode()
         require_lines = pin in task.instructions.partition(METHOD_MARK.encode())[0]
@@ -4936,4 +5512,12 @@ def main(argv: Sequence[str] | None = None, *, allow_live: bool = True) -> int:
 
 
 if __name__ == "__main__":
+    if (digest := os.environ.get("CREDIT_OS_INSTALL_LEASE_PAIR")) is not None:
+        from windows.ownership import LeaseRefused, hold_writer
+
+        try:
+            hold_writer(Path(__file__).resolve().parents[3], digest)
+        except LeaseRefused as error:
+            print(error, file=sys.stderr)
+            sys.exit(2)
     sys.exit(main())

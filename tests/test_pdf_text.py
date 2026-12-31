@@ -12,7 +12,7 @@ import textwrap
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 from typing import Any
 
 import pytest
@@ -219,6 +219,21 @@ def test_extract_pdf_pages_encrypted_refusal_on_pypdf_fallback(
 def test_extract_pdf_pages_corrupt_pdf_falls_back_to_pypdf_and_raises_pypdferror() -> None:
     with pytest.raises(PyPdfError):
         extract_pdf_pages(b"%PDF-1.4\ncorrupt-body")
+
+
+def test_extract_pdf_pages_falls_back_when_pdfium_import_is_blocked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import_module = pdf_text.importlib.import_module
+
+    def blocked_pdfium(name: str, package: str | None = None) -> ModuleType:
+        if name == "pypdfium2":
+            raise OSError("PDFium blocked by machine policy")
+        return import_module(name, package)
+
+    monkeypatch.setattr(pdf_text.importlib, "import_module", blocked_pdfium)
+    raw = _make_pdf([_text_stream("Readable text")])
+    assert extract_pdf_pages(raw) == ["Readable text"]
 
 
 def test_extract_pdf_pages_falls_back_to_pypdf_on_import_error_and_non_password_error(
