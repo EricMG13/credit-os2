@@ -533,13 +533,25 @@ def _compare_forecast_years(outputs: dict[str, Any], markdown: str) -> dict[str,
     }
 
 
-def _s6_mismatches(reader: _RunReader) -> dict[str, Any] | None:
+def _cp2g_excluded_by_manifest(reader: _RunReader) -> bool:
+    workflow = reader.load_json(reader.run / "workflow.json", dict, optional=True)
+    if not isinstance(workflow, dict):
+        return False
+    instructions = workflow.get("instructions")
+    return isinstance(instructions, dict) and bool(instructions) and "CP-2G" not in instructions
+
+
+def _s6_mismatches(reader: _RunReader, *, cp2g_excluded: bool = False) -> dict[str, Any] | None:
     # ponytail: retained runs record no delivery order, so mtime is the ceiling.
     deliveries = sorted(
         (path for path in reader.entries(reader.run / "deliveries") if path.is_dir()),
         key=lambda path: reader.mtime(path / "delivery.json", fallback=path),
         reverse=True,
     )
+    if cp2g_excluded and not any(
+        (d / "CP-2G.md").exists() or (d / "CP-2G.md").is_symlink() for d in deliveries
+    ):
+        return None
     for delivery in deliveries:
         path = delivery / "forecast_exact.json"
         if not path.exists() and not path.is_symlink():
@@ -780,13 +792,9 @@ def _module_counts(
     return counts
 
 
-def scan_run(run_folder: str | Path) -> dict[str, Any]:
-    """Summarize the six signatures for a run folder without writing into it."""
-    reader = _RunReader(Path(run_folder))
-    requests = reader.run / "requests"
-    if not requests.is_dir():
-        raise ValueError(f"not a run folder (missing requests/): {reader.run}")
-    event_counts = _compaction_events(reader)
+def _scan_request_modules(
+    reader: _RunReader, requests: Path, event_counts: Counter[str]
+) -> tuple[dict[str, Any], dict[str, set[str]]]:
     result: dict[str, Any] = {}
     instruction_modules: dict[str, set[str]] = {}
     for module_dir in reader.entries(requests):
@@ -808,13 +816,25 @@ def scan_run(run_folder: str | Path) -> dict[str, Any]:
                 instruction_modules.setdefault(instructions[:400], set()).add(module)
         responses = [path for path in paths if path.name.endswith(".response.md")]
         result[module] = _module_counts(reader, module, attempts, responses, event_counts[module])
+    return result, instruction_modules
+
+
+def scan_run(run_folder: str | Path) -> dict[str, Any]:
+    """Summarize the six signatures for a run folder without writing into it."""
+    reader = _RunReader(Path(run_folder))
+    requests = reader.run / "requests"
+    if not requests.is_dir():
+        raise ValueError(f"not a run folder (missing requests/): {reader.run}")
+    event_counts = _compaction_events(reader)
+    result, instruction_modules = _scan_request_modules(reader, requests, event_counts)
     for module, count in event_counts.items():
         if module not in result and _MODULE_ID.fullmatch(module):
             counts = result.setdefault(module, _empty_module_counts())
             counts["S4_compaction_or_near_limit_events"] += count
     for module, count in _live_search_counts(reader, instruction_modules).items():
         result.setdefault(module, _empty_module_counts())["S1_search_no_hits_indicative"] = count
-    comparison = _s6_mismatches(reader)
+    cp2g_excluded = "CP-2G" not in result and _cp2g_excluded_by_manifest(reader)
+    comparison = _s6_mismatches(reader, cp2g_excluded=cp2g_excluded)
     if "CP-2G" in result or comparison is not None:
         forecast = result.pop("CP-2G", _empty_module_counts())
         forecast.update(comparison or _compare_forecast_years({}, ""))
