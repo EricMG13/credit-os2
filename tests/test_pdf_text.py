@@ -1857,16 +1857,37 @@ def test_check_pypdf_encryption_fail_closed_and_pypdfium2_encryption_fallbacks(
 
     # Low-1: page-level DependencyError inside _pdf_pages also triggers pypdfium2 fallback.
     class _PageAesReader:
-        is_encrypted = False
+        is_encrypted = True
+        decrypt = staticmethod(lambda _pw: PasswordType.USER_PASSWORD)
+        are_permissions_valid = True
+        user_access_permissions = UserAccessPermissions.EXTRACT
 
         @staticmethod
         def _boom() -> object:
             raise DependencyError("AES")
 
-        pages = [SimpleNamespace(get_contents=_boom)]
+        pages = (SimpleNamespace(get_contents=_boom),)
 
     monkeypatch.setattr(preparation, "PdfReader", lambda *_a, **_kw: _PageAesReader())
     assert preparation.pdf_content(sample).spans[0].text == "Page 1 text"
+
+    # M-2: unencrypted PDF with /Filter /Crypt does not fall back to pypdfium2.
+    class _UnencryptedCryptReader:
+        is_encrypted = False
+
+        @staticmethod
+        def _crypt_boom() -> object:
+            raise NotImplementedError("Unsupported filter /Crypt")
+
+        pages = (SimpleNamespace(get_contents=_crypt_boom),)
+
+    monkeypatch.setattr("pypdf.PdfReader", lambda *_a, **_kw: _UnencryptedCryptReader())
+    monkeypatch.setattr(preparation, "PdfReader", lambda *_a, **_kw: _UnencryptedCryptReader())
+    monkeypatch.setattr(handoff, "_PAGE_TEXT", OrderedDict())
+    with pytest.raises(ValueError, match=ENCRYPTED_PDF_ERROR):
+        handoff.pdf_cover_pages(sample, limit=1)
+    with pytest.raises(ValueError, match=ENCRYPTED_PDF_ERROR):
+        preparation.pdf_content(sample)
 
     # Low-2: oversized pages raise MAX_PDF_TEXT_CHARS even before _ocr_pdf_targets / early return.
     monkeypatch.setattr(pdf_text, "MAX_PDF_TEXT_CHARS", 5)

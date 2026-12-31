@@ -435,7 +435,7 @@ def check_pypdf_encryption(reader: object) -> None:
     if not callable(decrypt):
         raise ValueError(ENCRYPTED_PDF_ERROR)
     res = decrypt("")
-    if isinstance(res, bool) or res != PasswordType.USER_PASSWORD:
+    if _strict_int(res) != PasswordType.USER_PASSWORD:
         raise ValueError(ENCRYPTED_PDF_ERROR)
     if getattr(reader, "are_permissions_valid", None) is not True:
         raise ValueError(ENCRYPTED_PDF_ERROR)

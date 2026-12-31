@@ -988,14 +988,18 @@ def _read_pypdf_cover(raw: bytes, limit: int) -> list[str]:
 
     if len(raw) > pdf_text.MAX_PDF_BYTES:
         raise ValueError("PDF exceeds size limit")
+    reader_encrypted: bool | None = None
     try:
         with pypdf_reader_context():
             reader = PdfReader(io.BytesIO(raw))
+            reader_encrypted = bool(reader.is_encrypted)
         check_pypdf_encryption(reader)
         return _cover_pages_from_reader(reader, limit)
     except (AttributeError, DependencyError, NotImplementedError) as error:
-        if isinstance(error, (DependencyError, NotImplementedError)) and (
-            is_pypdf_encryption_error(error)
+        if (
+            reader_encrypted is not False
+            and isinstance(error, (DependencyError, NotImplementedError))
+            and is_pypdf_encryption_error(error)
         ):
             cover = extract_pdf_cover_pages(raw, limit=limit)
             if cover is not None:

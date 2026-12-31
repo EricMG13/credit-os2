@@ -587,9 +587,7 @@ _ENCRYPTION_FALLBACK_LIMITATION = (
 )
 
 
-def _pdf_content_from_pypdfium2(
-    raw: bytes, settings: OcrSettings | None
-) -> Extraction | None:
+def _pdf_content_from_pypdfium2(raw: bytes, settings: OcrSettings | None) -> Extraction | None:
     fallback = extract_pdf_pages_and_sizes(raw)
     if fallback is None:
         return None
@@ -599,9 +597,11 @@ def _pdf_content_from_pypdfium2(
 
 
 def pdf_content(raw: bytes, settings: OcrSettings | None = None) -> Extraction:
+    reader_encrypted: bool | None = None
     try:
         with pypdf_reader_context():
             reader = PdfReader(io.BytesIO(raw), strict=True)
+            reader_encrypted = bool(reader.is_encrypted)
         check_pypdf_encryption(reader)
         if len(reader.pages) > pdf_text.MAX_PDF_PAGES:
             raise ValueError(f"PDF exceeds page limit ({pdf_text.MAX_PDF_PAGES})")
@@ -609,8 +609,10 @@ def pdf_content(raw: bytes, settings: OcrSettings | None = None) -> Extraction:
     # pypdf meets a damaged trailer or page tree (a number where a dictionary belongs, an object
     # that is a reference to itself) with AttributeError; the document has no readable structure.
     except (AttributeError, DependencyError, NotImplementedError) as error:
-        if isinstance(error, (DependencyError, NotImplementedError)) and (
-            is_pypdf_encryption_error(error)
+        if (
+            reader_encrypted is not False
+            and isinstance(error, (DependencyError, NotImplementedError))
+            and is_pypdf_encryption_error(error)
         ):
             extracted = _pdf_content_from_pypdfium2(raw, settings)
             if extracted is not None:
@@ -622,8 +624,10 @@ def pdf_content(raw: bytes, settings: OcrSettings | None = None) -> Extraction:
             return _pdf_pages(pages, ocr)
     except ValueError as error:
         cause = error.__cause__
-        if isinstance(cause, (DependencyError, NotImplementedError)) and (
-            is_pypdf_encryption_error(cause)
+        if (
+            reader_encrypted
+            and isinstance(cause, (DependencyError, NotImplementedError))
+            and is_pypdf_encryption_error(cause)
         ):
             extracted = _pdf_content_from_pypdfium2(raw, settings)
             if extracted is not None:
@@ -631,9 +635,7 @@ def pdf_content(raw: bytes, settings: OcrSettings | None = None) -> Extraction:
         raise
 
 
-def _ocr_pdf_targets(
-    raw: bytes, pages: list[str]
-) -> list[PageObject | tuple[float, float]] | None:
+def _ocr_pdf_targets(raw: bytes, pages: list[str]) -> list[PageObject | tuple[float, float]] | None:
     try:
         with pypdf_reader_context():
             reader = PdfReader(io.BytesIO(raw))
