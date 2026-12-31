@@ -1591,13 +1591,17 @@ def test_the_too_long_break_has_exactly_21_words() -> None:
     ("lead", "expected_words"),
     [
         (
-            "Free cash flow was -€12mm as extra words explain why cash moved lower "
-            "right here today now.",
+            (
+                "Free cash flow was -€12mm as extra words explain why cash moved lower "
+                "right here today now."
+            ),
             17,
         ),
         (
-            "Free cash flow was -€12mm as extra words explain why cash moved lower "
-            "one two three four five six seven.",
+            (
+                "Free cash flow was -€12mm as extra words explain why cash moved lower "
+                "one two three four five six seven."
+            ),
             20,
         ),
     ],
