@@ -7,7 +7,7 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
 ## 2026-12-31 — Multi-issuer real-PDF offline loop (PRs #1482–#1484, #1488 merged; #1487 Slice 3; Cycle 1 -> Cycle 2)
 
 - **Scope:** Real-PDF offline loop hardening, golden-facts/D1119 tooling, and Slice 3/4 prompt & prose calibration (`air-canada`, `allwyn-ag`, `altice-france`, `tdg` retained baseline).
-- **Merged PRs (#1482, #1483, #1484, #1488):** `checks.yml` 14/14 green on every merged head (`9f4069dce`, `4b807a0c8`, `5bc60adb0`, `076baa645`). PR `#1487` (Slice 3) is the stacked base for Slice 4 (`oil/slice4-cp1d-lead-cp5`); Slice 4 CI and Cycle 3 5-issuer verification are pending.
+- **Merged PRs (#1482, #1483, #1484, #1488):** `checks.yml` 14/14 green on every PR head (`0540d17a5`, `1c1101d12`, `12bd72ac8`, `79d5a8fb3`; merge commits `9f4069dce`, `4b807a0c8`, `5bc60adb0`, `076baa645`). PR `#1487` (Slice 3) is the stacked base for Slice 4 (`oil/slice4-cp1d-lead-cp5`); Slice 4 CI and Cycle 3 5-issuer verification are pending.
 - **Cycle 1 -> Cycle 2 offline real-PDF gains (`--tier ultrafast`, `$0` API spend):** real-PDF completion `1/3 -> 3/3` (`4/4` including `tdg`), OCR rejections `56 -> 9`, Allwyn formatting issues `31 -> 9`, `CP-1A` period splits `6 -> 0`, `D1119 = 0` across 1,114 PDF pages, and `17/18` golden facts matched (Altice `681` confirmed in `CP-2E`).
 - **Not verified:** Slice 4 GitHub Actions CI gates (local `pytest`/`ruff`/`mypy`/`quality_gate.py` never run on Mac per `docs/rulings/2026-12-15-nothing-heavy-runs-locally.md`) and Cycle 3 (`virgin-media-o2` + 4 issuers).
 

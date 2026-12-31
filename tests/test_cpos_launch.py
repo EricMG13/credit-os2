@@ -2601,6 +2601,7 @@ def test_cp1a_coverage_period_rule_requires_one_period_and_basis_for_annual_segm
 def test_cp1d_coverage_period_rule_requires_one_period_and_basis():
     cp1d = cpos_launch.coverage_instructions("CP-1D")
     assert "Use one Period for the current assessment across all three CP-1D fields" in cp1d
+    assert "balance-sheet date and add-backs use a flow period" in cp1d
     assert "Basis column" in cp1d
     assert "CP-1D fields" not in cpos_launch.coverage_instructions("CP-1A")
     assert "CP-1D fields" not in cpos_launch.coverage_instructions("CP-2G")
