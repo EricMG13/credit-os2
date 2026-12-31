@@ -257,57 +257,63 @@ def _capacity_in_scope(phases: Sequence[str]) -> bool:
     return not phases or "CP-4A" in phases
 
 
-def _coverage_period_rule(module: str) -> str:
-    if module == "CP-1":
-        return (
-            "Use the exact Period labels and End dates of your Period table. "
-            f"Use period kind from {', '.join(COVERAGE_PERIOD_KINDS)}. "
-            "Head statement columns only in the `FY2024`, `Q1 2025`, `H1 2025` or `9M 2025` "
-            "forms, with a quarter column where the sources hold quarterly figures; do not head "
-            "a statement column with an LTM period. Write each period you state, an LTM period "
-            "included, in the Period table and in Coverage data (every field, gaps allowed) with "
-            "its period kind (`FY`, `Q` or `LTM`) and its period end date. A period kind the "
-            "sources do not hold is not written and no column is padded. "
-        )
-    if module == "CP-2":
-        return (
-            "Use one assessment period for the scorecard in T2.13. Copy each written level "
-            "as an integer from 1 to 5, with its basis. For Not scored, give the missing "
-            "evidence as a gap reason. "
-        )
-    if module == "CP-2G":
-        return (
-            "Use the first two fiscal years in the inputs block as `FYyyyyE`. If the block "
-            "gives no dated horizon, use `Not supplied` as the period with an explicit gap "
-            "for each field. (Base) is case REFERENCE of the forecast calculated from your "
-            "inputs block. (Downside) is its case DOWNSIDE when the block states "
-            "downside_shock (that shock over downside_drivers, or over base drivers when "
-            "there are none), else its case DOWNSIDE_DRIVERS; with neither, give a gap. Net "
-            "leverage is (closing debt - closing cash) / EBITDA and interest cover is EBITDA / "
-            "cash interest. Each stated value is checked against that calculation: write it "
-            "rounded half up to two decimal places (any further places must also match), with "
-            "its sign and its basis. Give a gap where the calculation has no value, including "
-            "net leverage when closing cash is negative. "
-        )
-    if module == "CP-2D":
-        return (
-            "Use the period of your liquidity assessment. For a runway that is not reached "
-            "within the assessed horizon, give that horizon in the gap reason. State the "
-            "numerator and denominator basis for each ratio and keep the written sign. "
-        )
-    if module == "CP-3C":
-        return (
-            "Use the start date of the 24-month window as your Period. Keep a reported and "
-            "a distinct pro-forma window on different Period labels. State the exact "
-            "maturities and matching liquidity basis for the multiple. Give the module's "
-            "LME likelihood in its written words. State a gap if no complete window is assessed. "
-        )
-    return (
+_DEFAULT_COVERAGE_PERIOD_RULE = (
+    "Use the stated period of your finding or the current period with an explicit gap. "
+)
+_COVERAGE_PERIOD_RULES: dict[str, str] = {
+    "CP-1": (
+        "Use the exact Period labels and End dates of your Period table. "
+        f"Use period kind from {', '.join(COVERAGE_PERIOD_KINDS)}. "
+        "Head statement columns only in the `FY2024`, `Q1 2025`, `H1 2025` or `9M 2025` "
+        "forms, with a quarter column where the sources hold quarterly figures; do not head "
+        "a statement column with an LTM period. Write each period you state, an LTM period "
+        "included, in the Period table and in Coverage data (every field, gaps allowed) with "
+        "its period kind (`FY`, `Q` or `LTM`) and its period end date. A period kind the "
+        "sources do not hold is not written and no column is padded. "
+    ),
+    "CP-1A": (
         "Use one Period for the current assessment across all four CP-1A fields; when segment "
         "share is annual only, note the segment fiscal period in the Basis column. "
-        if module == "CP-1A"
-        else "Use the stated period of your finding or the current period with an explicit gap. "
-    )
+    ),
+    "CP-1D": (
+        "Use one Period for the current assessment across all three CP-1D fields; "
+        "when leverage uses a balance-sheet date and add-backs use a flow period, "
+        "note both in the Basis column. "
+    ),
+    "CP-2": (
+        "Use one assessment period for the scorecard in T2.13. Copy each written level "
+        "as an integer from 1 to 5, with its basis. For Not scored, give the missing "
+        "evidence as a gap reason. "
+    ),
+    "CP-2G": (
+        "Use the first two fiscal years in the inputs block as `FYyyyyE`. If the block "
+        "gives no dated horizon, use `Not supplied` as the period with an explicit gap "
+        "for each field. (Base) is case REFERENCE of the forecast calculated from your "
+        "inputs block. (Downside) is its case DOWNSIDE when the block states "
+        "downside_shock (that shock over downside_drivers, or over base drivers when "
+        "there are none), else its case DOWNSIDE_DRIVERS; with neither, give a gap. Net "
+        "leverage is (closing debt - closing cash) / EBITDA and interest cover is EBITDA / "
+        "cash interest. Each stated value is checked against that calculation: write it "
+        "rounded half up to two decimal places (any further places must also match), with "
+        "its sign and its basis. Give a gap where the calculation has no value, including "
+        "net leverage when closing cash is negative. "
+    ),
+    "CP-2D": (
+        "Use the period of your liquidity assessment. For a runway that is not reached "
+        "within the assessed horizon, give that horizon in the gap reason. State the "
+        "numerator and denominator basis for each ratio and keep the written sign. "
+    ),
+    "CP-3C": (
+        "Use the start date of the 24-month window as your Period. Keep a reported and "
+        "a distinct pro-forma window on different Period labels. State the exact "
+        "maturities and matching liquidity basis for the multiple. Give the module's "
+        "LME likelihood in its written words. State a gap if no complete window is assessed. "
+    ),
+}
+
+
+def _coverage_period_rule(module: str) -> str:
+    return _COVERAGE_PERIOD_RULES.get(module, _DEFAULT_COVERAGE_PERIOD_RULE)
 
 
 CASH_BRIDGE_RULE = (
