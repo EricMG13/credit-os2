@@ -355,7 +355,42 @@ def _first_line(out: str, err: str) -> str:
     return next((s for ln in (out + "\n" + err).splitlines() if (s := ln.strip())), "")
 
 
+_EXPLICIT_OCR_KEYS = (
+    "CREDIT_OS_OCR_PDFTOPPM",
+    "CREDIT_OS_OCR_TESSERACT",
+    "CREDIT_OS_OCR_TESSDATA_DIR",
+    "CREDIT_OS_INSTALL_LEASE_PAIR",
+)
+
+
+def _check_explicit_ocr_tools(env: StrMap) -> Obj | None:
+    if not any(name in env for name in _EXPLICIT_OCR_KEYS):
+        return None
+    from deploy_vii.ocr_selection import check_ocr
+    from deploy_vii.runtime.ocr_environment import settings_from_environment
+
+    try:
+        settings = settings_from_environment(env)
+    except ValueError as exc:
+        return {"ok": False, "error": str(exc)}
+    readiness = check_ocr(settings)
+    pdf_p = str(settings.pdftoppm) if settings.pdftoppm else None
+    tess_p = str(settings.tesseract) if settings.tesseract else None
+    eng_p = str(settings.tessdata_dir / "eng.traineddata") if settings.tessdata_dir else None
+    res: Obj = {
+        "ok": readiness.ready,
+        "pdftoppm": {"path": pdf_p, "version": readiness.pdftoppm_version or ""},
+        "tesseract": {"path": tess_p, "version": readiness.tesseract_version or ""},
+        "tessdata_eng": eng_p,
+    }
+    if not readiness.ready:
+        res["error"] = f"OCR unavailable: {readiness.component or 'settings'} {readiness.state}"
+    return res
+
+
 def _check_ocr_tools(env: StrMap) -> Obj:
+    if (explicit := _check_explicit_ocr_tools(env)) is not None:
+        return explicit
     pdf_b = env.get("CREDIT_OS_OCR_PDFTOPPM") or shutil.which("pdftoppm")
     tess_b = env.get("CREDIT_OS_OCR_TESSERACT") or shutil.which("tesseract")
     if not pdf_b or not tess_b:

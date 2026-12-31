@@ -121,8 +121,10 @@ def test_analytical_split_and_s6_invalid_scorecard(tmp_path: Path) -> None:
 def _setup_pf(tmp_path: Path, mp: Any) -> tuple[Path, list[Any], dict[str, Any]]:
     for key in (*olc.PROVIDER_KEYS, "OPENAI_BASE_URL", "GH_TOKEN"):
         mp.setenv(key, "ghp_secretvalue123456")
+    for key in olc._EXPLICIT_OCR_KEYS:
+        mp.delenv(key, raising=False)
     _wj(tmp_path / "tessdata" / "eng.traineddata", {})
-    mp.setenv("CREDIT_OS_OCR_TESSDATA_DIR", str(tmp_path / "tessdata"))
+    mp.setenv("TESSDATA_PREFIX", str(tmp_path / "tessdata"))
     (driver := tmp_path / "driver.py").write_text("# fake\n", encoding="utf-8")
     mp.setattr(olc.shutil, "which", lambda name: f"/usr/bin/{name}")
     mp.setattr(olc.importlib.util, "find_spec", lambda n: object() if n == "pypdf" else None)
@@ -242,3 +244,41 @@ def test_p5_formatting_clusters_in_formatting_friction() -> None:
     assert buckets["other_issues"]["categories"] == {}
     fmt_cats = buckets["formatting_friction"]["categories"]
     assert all(fmt_cats[k] == agg[k] for k in agg)
+
+
+def test_check_ocr_tools_explicit_env_validation(tmp_path: Path, monkeypatch: Any) -> None:
+    from deploy_vii import ocr_selection
+    from deploy_vii.ocr_runtime import OcrReadiness
+
+    monkeypatch.setattr(olc.shutil, "which", lambda name: f"/usr/bin/{name}")
+
+    miss_dir = olc._check_ocr_tools(
+        {"CREDIT_OS_OCR_PDFTOPPM": "/usr/bin/pdftoppm", "CREDIT_OS_OCR_TESSERACT": "/usr/bin/tess"}
+    )
+    assert not miss_dir["ok"] and "language_data" in miss_dir["error"]
+
+    empty_pdf = olc._check_ocr_tools(
+        {
+            "CREDIT_OS_OCR_PDFTOPPM": "",
+            "CREDIT_OS_OCR_TESSERACT": "/usr/bin/tesseract",
+            "CREDIT_OS_OCR_TESSDATA_DIR": str(tmp_path),
+        }
+    )
+    assert not empty_pdf["ok"] and "absolute" in empty_pdf["error"]
+
+    monkeypatch.setattr(
+        ocr_selection,
+        "check_ocr",
+        lambda _s: OcrReadiness(state="ready", pdftoppm_version="25.0", tesseract_version="5.5"),
+    )
+    ok_res = olc._check_ocr_tools(
+        {
+            "CREDIT_OS_OCR_PDFTOPPM": "/opt/homebrew/bin/pdftoppm",
+            "CREDIT_OS_OCR_TESSERACT": "/opt/homebrew/bin/tesseract",
+            "CREDIT_OS_OCR_TESSDATA_DIR": str(tmp_path),
+        }
+    )
+    assert ok_res["ok"] is True
+    assert ok_res["pdftoppm"] == {"path": "/opt/homebrew/bin/pdftoppm", "version": "25.0"}
+    assert ok_res["tesseract"] == {"path": "/opt/homebrew/bin/tesseract", "version": "5.5"}
+    assert ok_res["tessdata_eng"] == str(tmp_path / "eng.traineddata")

@@ -14,6 +14,7 @@ from deploy_workflow.owners.cpos_forecast_rows import (
     Unit,
     Unread,
     _forward_interest,
+    _wanted_cases,
     plain,
     rate_base_problem,
     row_findings,
@@ -260,6 +261,27 @@ def _base_issues(
     return interest_stress_issues(task, inputs, cases)
 
 
+_CHECKED_METRICS = (
+    "fcf",
+    "interest",
+    "closing_debt",
+    "closing_cash",
+    "total_leverage",
+    "net_leverage",
+    "coverage",
+)
+
+
+def _has_uncalculable_metric(cases: Cases) -> bool:
+    return any(
+        row[key]["amount"] is None
+        for published in _wanted_cases(cases).values()
+        for row in cases.get(published, [])
+        for key in _CHECKED_METRICS
+        if key in row
+    )
+
+
 def _row_issues(text: str, inputs: cpos_forecast.ForecastInputs, cases: Cases) -> tuple[str, ...]:
     differing, unread = row_findings(
         text, _years(inputs), cases, Unit(inputs.currency, inputs.scale or 1)
@@ -277,6 +299,11 @@ def _row_issues(text: str, inputs: cpos_forecast.ForecastInputs, cases: Cases) -
         f"Forecast inputs: {'. '.join(details)}. Correct T2H.4, T2H.5, T2H.6 or the inputs block "
         "so that every Base and Downside row is readable and follows the forecast."
     )
+    if any("is not a figure" in reason for reason in unread) and _has_uncalculable_metric(cases):
+        issue += (
+            " Write `Not calculable` (not a dash) for any cell the forecast cannot compute "
+            "(such as net leverage when closing cash is negative)."
+        )
     return (issue,)
 
 

@@ -630,7 +630,9 @@ DOWNSIDE_COPY_RULE = (
 FORECAST_ROWS_RULE = (
     f"\n\n{CP2G_FORECAST_ROWS_CONTRACT}. Every Base and Downside row of T2H.4, T2H.5 and T2H.6 "
     "(FCF, interest, closing debt and cash, leverage, coverage) must match the forecast your block "
-    "defines to one unit in the last place you state."
+    "defines to one unit in the last place you state. Where the forecast cannot compute a cell "
+    "(for example net leverage when closing cash is negative, or leverage or coverage when EBITDA "
+    "is non-positive), write `Not calculable`, not a dash `—` or a ratio from negative cash."
 )
 FACILITY_TREATMENT_RULE = (
     f"\n\n{CP2G_FACILITY_TREATMENT_CONTRACT}. Every `facilities` row states `treatment` "
