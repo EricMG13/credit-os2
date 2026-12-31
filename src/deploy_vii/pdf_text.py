@@ -18,6 +18,7 @@ MAX_PDF_TEXT_CHARS = 25_000_000
 MAX_TABLE_COLS = 64
 MAX_TABLE_CELLS = 20_000
 BLANK_PAGE_CHAR_THRESHOLD = 20
+PDF_COPY_PERMISSION_BIT = 0x10
 ENCRYPTED_PDF_ERROR = "Encrypted PDF: supply an authorized decrypted copy"
 OMITTED_PAGE_TEMPLATE = "[Boilerplate omitted — original page {page}]"
 
@@ -114,6 +115,7 @@ class _PdfTextPage(Protocol):
 
 class _PdfPage(Protocol):
     def get_textpage(self) -> _PdfTextPage: ...
+    def get_size(self) -> tuple[float, float]: ...
     def close(self) -> None: ...
 
 
@@ -131,6 +133,7 @@ class _PdfiumModule(Protocol):
 
 class _PdfiumRawModule(Protocol):
     def FPDF_GetSecurityHandlerRevision(self, document: object) -> int: ...
+    def FPDF_GetDocPermissions(self, document: object) -> int: ...
 
 
 @dataclass(frozen=True)
@@ -403,39 +406,101 @@ def raise_pypdf_error(exc: Exception) -> NoReturn:
     raise PyPdfError(f"Unsupported PDF feature: {exc}") from exc
 
 
+def _check_pdfium_encryption(doc: _PdfDocument, pdfium_raw: _PdfiumRawModule) -> None:
+    """Allow unencrypted or empty-user-password copy-permitted PDFs; fail closed otherwise."""
+    rev_fn = getattr(pdfium_raw, "FPDF_GetSecurityHandlerRevision", None)
+    rev = rev_fn(doc.raw) if callable(rev_fn) else None
+    if isinstance(rev, bool) or not isinstance(rev, int):
+        raise ValueError(ENCRYPTED_PDF_ERROR)
+    if rev == -1:
+        return
+    if rev <= 0:
+        raise ValueError(ENCRYPTED_PDF_ERROR)
+    perms_fn = getattr(pdfium_raw, "FPDF_GetDocPermissions", None)
+    perms = perms_fn(doc.raw) if callable(perms_fn) else None
+    if (
+        isinstance(perms, bool)
+        or not isinstance(perms, int)
+        or perms <= 0
+        or (perms & PDF_COPY_PERMISSION_BIT) == 0
+    ):
+        raise ValueError(ENCRYPTED_PDF_ERROR)
+
+
+def check_pypdf_encryption(reader: object) -> None:
+    """Allow owner-encrypted PDFs with empty user password and copy permission; refuse others."""
+    if not getattr(reader, "is_encrypted", False):
+        return
+    from pypdf.constants import UserAccessPermissions
+
+    decrypt = getattr(reader, "decrypt", None)
+    if not callable(decrypt) or not decrypt(""):
+        raise ValueError(ENCRYPTED_PDF_ERROR)
+    perms = getattr(reader, "user_access_permissions", None)
+    if (
+        perms is None
+        or isinstance(perms, bool)
+        or not isinstance(perms, int)
+        or not (perms & UserAccessPermissions.EXTRACT)
+    ):
+        raise ValueError(ENCRYPTED_PDF_ERROR)
+
+
+def _read_textpage(textpage: _PdfTextPage, total_chars: int) -> str:
+    count_fn = getattr(textpage, "count_chars", None)
+    if callable(count_fn):
+        n_chars = count_fn()
+        if (
+            isinstance(n_chars, int)
+            and not isinstance(n_chars, bool)
+            and total_chars + n_chars > MAX_PDF_TEXT_CHARS
+        ):
+            raise ValueError("extracted PDF text exceeds limit")
+    raw_text = textpage.get_text_bounded() or ""
+    return raw_text.replace("\r\n", "\n").replace("\r", "\n")
+
+
 def _read_pdfium_page(doc: _PdfDocument, idx: int, total_chars: int) -> str:
     page = doc[idx]
     try:
         textpage = page.get_textpage()
         try:
-            count_fn = getattr(textpage, "count_chars", None)
-            if callable(count_fn):
-                n_chars = count_fn()
-                if (
-                    isinstance(n_chars, int)
-                    and not isinstance(n_chars, bool)
-                    and total_chars + n_chars > MAX_PDF_TEXT_CHARS
-                ):
-                    raise ValueError("extracted PDF text exceeds limit")
-            raw_text = textpage.get_text_bounded() or ""
+            return _read_textpage(textpage, total_chars)
         finally:
             textpage.close()
     finally:
         page.close()
-    return raw_text.replace("\r\n", "\n").replace("\r", "\n")
 
 
-def _extract_pdfium_doc_pages(doc: _PdfDocument, pdfium_raw: _PdfiumRawModule) -> list[str]:
-    rev_fn = getattr(pdfium_raw, "FPDF_GetSecurityHandlerRevision", None)
-    rev = rev_fn(doc.raw) if callable(rev_fn) else None
-    if not isinstance(rev, int) or isinstance(rev, bool) or rev != -1:
-        raise ValueError(ENCRYPTED_PDF_ERROR)
-    page_count = len(doc)
-    if page_count > MAX_PDF_PAGES:
-        raise ValueError(f"PDF exceeds page limit ({MAX_PDF_PAGES})")
+def _read_pdfium_page_size(doc: _PdfDocument, idx: int) -> tuple[float, float]:
+    page = doc[idx]
+    try:
+        width, height = page.get_size()
+        return float(width), float(height)
+    finally:
+        page.close()
+
+
+def _read_pdfium_page_and_size(
+    doc: _PdfDocument, idx: int, total_chars: int
+) -> tuple[str, tuple[float, float]]:
+    page = doc[idx]
+    try:
+        width, height = page.get_size()
+        textpage = page.get_textpage()
+        try:
+            raw_text = _read_textpage(textpage, total_chars)
+        finally:
+            textpage.close()
+    finally:
+        page.close()
+    return raw_text, (float(width), float(height))
+
+
+def _extract_pdfium_doc_pages(doc: _PdfDocument) -> list[str]:
     pages: list[str] = []
     total_chars = 0
-    for idx in range(page_count):
+    for idx in range(len(doc)):
         raw_text = _read_pdfium_page(doc, idx, total_chars)
         total_chars += len(raw_text)
         if total_chars > MAX_PDF_TEXT_CHARS:
@@ -444,7 +509,42 @@ def _extract_pdfium_doc_pages(doc: _PdfDocument, pdfium_raw: _PdfiumRawModule) -
     return pages
 
 
-def _extract_with_pypdfium2(raw: bytes) -> list[str] | None:
+def _extract_pdfium_cover_pages(doc: _PdfDocument, limit: int) -> list[str]:
+    pages: list[str] = []
+    has_text = False
+    total_chars = 0
+    for idx in range(len(doc)):
+        raw_text = _read_pdfium_page(doc, idx, total_chars)
+        total_chars += len(raw_text)
+        if total_chars > MAX_PDF_TEXT_CHARS:
+            raise ValueError("extracted PDF text exceeds limit")
+        text = raw_text if has_usable_page_text(raw_text) else ""
+        pages.append(text)
+        has_text = has_text or bool(text.strip())
+        if len(pages) >= limit and has_text:
+            break
+    return pages
+
+
+def _extract_pdfium_pages_and_sizes(
+    doc: _PdfDocument,
+) -> tuple[list[str], list[tuple[float, float]]]:
+    pages: list[str] = []
+    sizes: list[tuple[float, float]] = []
+    total_chars = 0
+    for idx in range(len(doc)):
+        raw_text, size = _read_pdfium_page_and_size(doc, idx, total_chars)
+        total_chars += len(raw_text)
+        if total_chars > MAX_PDF_TEXT_CHARS:
+            raise ValueError("extracted PDF text exceeds limit")
+        pages.append(raw_text if has_usable_page_text(raw_text) else "")
+        sizes.append(size)
+    return pages, sizes
+
+
+def _run_pdfium[T](raw: bytes, handler: Callable[[_PdfDocument], T]) -> T | None:
+    if len(raw) > MAX_PDF_BYTES:
+        raise ValueError("PDF exceeds size limit")
     loaded = _load_pypdfium2()
     if loaded is None:
         return None
@@ -454,7 +554,10 @@ def _extract_with_pypdfium2(raw: bytes) -> list[str] | None:
         try:
             doc = pdfium_mod.PdfDocument(raw)
             try:
-                return _extract_pdfium_doc_pages(doc, pdfium_raw)
+                _check_pdfium_encryption(doc, pdfium_raw)
+                if len(doc) > MAX_PDF_PAGES:
+                    raise ValueError(f"PDF exceeds page limit ({MAX_PDF_PAGES})")
+                return handler(doc)
             finally:
                 doc.close()
         except pdfium_error_cls as exc:
@@ -462,6 +565,32 @@ def _extract_with_pypdfium2(raw: bytes) -> list[str] | None:
                 raise ValueError(ENCRYPTED_PDF_ERROR) from exc
             LOGGER.debug("pypdfium2 extraction failed; falling back to pypdf: %s", exc)
             return None
+
+
+def _extract_with_pypdfium2(raw: bytes) -> list[str] | None:
+    return _run_pdfium(raw, _extract_pdfium_doc_pages)
+
+
+def extract_pdf_cover_pages(raw: bytes, limit: int = 3) -> list[str] | None:
+    """Extract leading cover pages up to `limit` (until non-blank text) via pypdfium2."""
+    if limit < 1:
+        raise ValueError("limit must be at least 1")
+    return _run_pdfium(raw, lambda doc: _extract_pdfium_cover_pages(doc, limit))
+
+
+def extract_pdf_page_sizes(raw: bytes) -> list[tuple[float, float]] | None:
+    """Extract per-page `(width_pt, height_pt)` dimensions via pypdfium2."""
+    return _run_pdfium(
+        raw,
+        lambda doc: [_read_pdfium_page_size(doc, idx) for idx in range(len(doc))],
+    )
+
+
+def extract_pdf_pages_and_sizes(
+    raw: bytes,
+) -> tuple[list[str], list[tuple[float, float]]] | None:
+    """Extract normalized page texts and `(width_pt, height_pt)` sizes via pypdfium2."""
+    return _run_pdfium(raw, _extract_pdfium_pages_and_sizes)
 
 
 @contextlib.contextmanager
@@ -482,8 +611,7 @@ def _extract_with_pypdf(raw: bytes) -> list[str]:
     try:
         with pypdf_reader_context():
             reader = PdfReader(io.BytesIO(raw))
-        if reader.is_encrypted:
-            raise ValueError(ENCRYPTED_PDF_ERROR)
+        check_pypdf_encryption(reader)
         if len(reader.pages) > MAX_PDF_PAGES:
             raise ValueError(f"PDF exceeds page limit ({MAX_PDF_PAGES})")
         pages: list[str] = []
