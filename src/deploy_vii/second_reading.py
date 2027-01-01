@@ -34,7 +34,14 @@ from deploy_vii import preparation
 from deploy_vii.contracts import Source
 from deploy_vii.ocr_runtime import OcrReadiness, OcrSettings
 from deploy_vii.ocr_selection import check_ocr, limitation
-from deploy_vii.pdf_text import ENCRYPTED_PDF_ERROR, ocr_numeric_warnings, pypdf_reader_context
+from deploy_vii.pdf_text import (
+    ENCRYPTED_PDF_ERROR,
+    check_pypdf_encryption,
+    extract_pdf_page_sizes,
+    is_pypdf_encryption_error,
+    ocr_numeric_warnings,
+    pypdf_reader_context,
+)
 from deploy_vii.platform_io import flags
 
 LOGGER = logging.getLogger(__name__)
@@ -163,11 +170,19 @@ def _read_selected(path: Path, number: int, dpi: int, context: _ReadContext) -> 
 def _dpis(raw: bytes) -> list[int | str]:
     """Each page's OCR resolution, or the name of the error that stopped it."""
     found: list[int | str] = []
-    with pypdf_reader_context():
-        reader = PdfReader(io.BytesIO(raw))
-    if reader.is_encrypted:
-        raise ValueError(ENCRYPTED_PDF_ERROR)
-    for page in reader.pages:
+    try:
+        with pypdf_reader_context():
+            reader = PdfReader(io.BytesIO(raw))
+        check_pypdf_encryption(reader)
+        pages = list(reader.pages)
+    except (DependencyError, NotImplementedError) as error:
+        if is_pypdf_encryption_error(error):
+            sizes = extract_pdf_page_sizes(raw)
+            if sizes is not None:
+                return [preparation._dpi_from_size(w, h) for w, h in sizes]
+            raise ValueError(ENCRYPTED_PDF_ERROR) from error
+        raise
+    for page in pages:
         try:
             found.append(preparation._dpi(page))
         except _PDF_ERRORS as error:
