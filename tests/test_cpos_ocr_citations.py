@@ -474,9 +474,9 @@ def test_ocr_sweep_exemption_covers_search_scope_and_keeps_strict_bounds(
     hdr, pg = "| Item | Scope | Source |\n| --- | --- | --- |\n", "a.pdf, pages 1–5"
     row = f"| S01 | Full-document scan | {pg} |\n"
     app = "## Findings\n\n### Analytical appendix — complete canonical registers\n\n"
+    cov_row = f"| Supplied issuer reports | Full corpus | {pg} |\n"
     exempt_docs = [
-        f"## Findings\n\n### Source coverage and gaps\n\n{hdr}"
-        f"| Supplied issuer reports | Full corpus | {pg} |\n",
+        f"## Findings\n\n### Source coverage and gaps\n\n{hdr}{cov_row}",
         *(
             f"{app}#### {h4}\n\n{hdr}{row}"
             for h4 in (
