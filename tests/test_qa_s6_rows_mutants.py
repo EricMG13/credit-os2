@@ -503,3 +503,34 @@ def test_pair_parts_linear_on_long_slash_reason() -> None:
     assert _pair_parts("Not calculable: " + "n/a / " * 500 + "900")[-1] == "900"
     elapsed = time.monotonic() - started
     assert elapsed < 2.0
+
+
+def test_acceptance_appends_not_calculable_hint_when_dash_hides_negative_cash_metric(
+    tmp_path: Path,
+) -> None:
+    text, cp1 = _ak29()
+    base_dash = text.replace("24306 / 1828.499038", "24306 / —", 1)
+    (base_issue,) = rows_issues(_task(tmp_path, MARKED, cp1), base_dash, _inputs(base_dash))
+    assert "Write `Not calculable` (not a dash)" not in base_issue
+
+    neg_cash = edit_block(
+        text,
+        lambda block: block["downside_drivers"].__setitem__(
+            "dividends",
+            {
+                "values": ["7000", "0", "0"],
+                "category": "Analyst Interpretation",
+                "rationale": "Synthetic case assumption.",
+                "limitation": "Synthetic case assumption.",
+            },
+        ),
+    ).replace(
+        "| FY2025 | Downside | 7.378313x / 6.823255x |",
+        "| FY2025 | Downside | 7.378313x / — |",
+    )
+    (neg_issue,) = rows_issues(_task(tmp_path, MARKED, cp1), neg_cash, _inputs(neg_cash))
+    assert "T2H.6 FY2025 Downside: net leverage: `—` is not a figure" in neg_issue
+    assert (
+        "Write `Not calculable` (not a dash) for any cell the forecast cannot compute "
+        "(such as net leverage when closing cash is negative)."
+    ) in neg_issue

@@ -2623,6 +2623,19 @@ def test_cp3_coverage_rule_requires_verbatim_basis():
     )
 
 
+def test_forecast_rows_rule_and_cp3_coverage_size_unit_avoid_contradictions():
+    from deploy_workflow.owners import cpos_launch_prompts
+
+    rule = cpos_launch_prompts.FORECAST_ROWS_RULE
+    assert "write `Not calculable`, not a dash `—`" in rule
+    assert "closing cash is negative" in rule
+
+    cp3 = cpos_launch.coverage_instructions("CP-3")
+    assert "`EUR million` or `USD million`, never `EURm` or `US$m`" in cp3
+    assert "US$m or EURm" not in cp3
+    assert "US$m or EURm" in cpos_launch.coverage_instructions("CP-1")
+
+
 def test_cp3c_and_cp2e_require_source_trace_header_and_keep_pins(tmp_path):
     sentence = (
         "Keep each canonical register's exact `Source Trace` column header from the method "

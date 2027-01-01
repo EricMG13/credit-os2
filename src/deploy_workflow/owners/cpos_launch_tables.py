@@ -353,6 +353,10 @@ def coverage_instructions(module: str, phases: Sequence[str] = ()) -> str:
     if fields is None:
         return ""
     period_rule = _coverage_period_rule(module)
+    money_rule = (
+        "Use the stated money unit in millions (e.g. US$m or EURm), "
+        "or write the money unit in Unit only for a gap when the currency is not established. "
+    )
     count = "Each period has each field once"
     if module == "CP-2A":
         count = (
@@ -396,13 +400,14 @@ def coverage_instructions(module: str, phases: Sequence[str] = ()) -> str:
             "reasoned gaps for both fields. Required fields"
         )
     if module == "CP-3":
+        money_rule = ""
         count = (
-            "Copy each Instrument data row's Period and values exactly, using the native Size "
-            "unit or money unit for an unknown size with unknown currency. Suffix each Field "
-            "with (Instrument) and use rating (Instrument / Agency) for each agency column. "
-            "Copy each Instrument data row's Basis verbatim into every Coverage row for that "
-            "instrument (do not shorten or specialize Basis per field). Keep written gaps and "
-            "precise digits. Required fields"
+            "Copy each Instrument data row's Period, values and Size Unit verbatim (for example "
+            "`EUR million` or `USD million`, never `EURm` or `US$m`), or `money unit` for an "
+            "unknown size with unknown currency. Suffix each Field with (Instrument) and use "
+            "rating (Instrument / Agency) for each agency column. Copy each Instrument data row's "
+            "Basis verbatim into every Coverage row for that instrument (do not shorten or "
+            "specialize Basis per field). Keep written gaps and precise digits. Required fields"
         )
     units = "; ".join(f"{field}: {unit}" for field, unit in fields.items())
     paragraph = (
@@ -411,8 +416,7 @@ def coverage_instructions(module: str, phases: Sequence[str] = ()) -> str:
         "before the colon, plus a suffix in parentheses only where these instructions ask for one. "
         f"{period_rule}"
         "Use a plain decimal for numeric fields, a nonnegative integer for count, text for text "
-        "and YYYY-MM-DD for date. Use the stated money unit in millions (e.g. US$m or EURm), "
-        "or write the money unit in Unit only for a gap when the currency is not established. "
+        f"and YYYY-MM-DD for date. {money_rule}"
         "Write Not supplied: <reason> for an unstated value. Basis is the source column: "
         "keep exact quantities, qualifications and their source.\n\n"
     )

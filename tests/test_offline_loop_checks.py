@@ -121,8 +121,10 @@ def test_analytical_split_and_s6_invalid_scorecard(tmp_path: Path) -> None:
 def _setup_pf(tmp_path: Path, mp: Any) -> tuple[Path, list[Any], dict[str, Any]]:
     for key in (*olc.PROVIDER_KEYS, "OPENAI_BASE_URL", "GH_TOKEN"):
         mp.setenv(key, "ghp_secretvalue123456")
+    for key in olc._EXPLICIT_OCR_KEYS:
+        mp.delenv(key, raising=False)
     _wj(tmp_path / "tessdata" / "eng.traineddata", {})
-    mp.setenv("CREDIT_OS_OCR_TESSDATA_DIR", str(tmp_path / "tessdata"))
+    mp.setenv("TESSDATA_PREFIX", str(tmp_path / "tessdata"))
     (driver := tmp_path / "driver.py").write_text("# fake\n", encoding="utf-8")
     mp.setattr(olc.shutil, "which", lambda name: f"/usr/bin/{name}")
     mp.setattr(olc.importlib.util, "find_spec", lambda n: object() if n == "pypdf" else None)
@@ -242,3 +244,91 @@ def test_p5_formatting_clusters_in_formatting_friction() -> None:
     assert buckets["other_issues"]["categories"] == {}
     fmt_cats = buckets["formatting_friction"]["categories"]
     assert all(fmt_cats[k] == agg[k] for k in agg)
+
+
+def test_check_ocr_tools_explicit_env_validation(tmp_path: Path, monkeypatch: Any) -> None:
+    from deploy_vii import ocr_selection
+    from deploy_vii.runtime.ocr_environment import INSTALLED_VARIABLE, OCR_ENVIRONMENT
+
+    assert set(olc._EXPLICIT_OCR_KEYS) == {*OCR_ENVIRONMENT.values(), INSTALLED_VARIABLE}
+
+    def _fail_check(_settings: Any) -> Any:
+        raise AssertionError("check_ocr must not be called")
+
+    monkeypatch.setattr(ocr_selection, "check_ocr", _fail_check)
+    calls: list[tuple[list[str], dict[str, str]]] = []
+
+    def fake_run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        calls.append((cmd, dict(kwargs.get("env") or {})))
+        if cmd[1:3] == ["login", "status"]:
+            return subprocess.CompletedProcess(cmd, 0, "Logged in using ChatGPT\n", "")
+        ver = "pdftoppm version 25.0\n" if "-v" in cmd else "tesseract 5.5\n"
+        out = ver if "-v" in cmd or "--version" in cmd else "1\n"
+        return subprocess.CompletedProcess(cmd, 0, out, "")
+
+    monkeypatch.setattr(olc.subprocess, "run", fake_run)
+    monkeypatch.setattr(olc.shutil, "which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(
+        olc.importlib.util, "find_spec", lambda n: object() if n == "pypdf" else None
+    )
+    monkeypatch.setattr(olc.importlib.metadata, "version", lambda _n: "7.2.0")
+
+    miss_dir = olc._check_ocr_tools(
+        {"CREDIT_OS_OCR_PDFTOPPM": "/usr/bin/pdftoppm", "CREDIT_OS_OCR_TESSERACT": "/usr/bin/tess"}
+    )
+    assert not miss_dir["ok"] and miss_dir["tessdata_eng"] is None
+    assert "language_data" in miss_dir["error"]
+
+    dir_only = olc._check_ocr_tools({"CREDIT_OS_OCR_TESSDATA_DIR": str(tmp_path)})
+    assert not dir_only["ok"] and "pdftoppm" in dir_only["error"]
+
+    lease_only = olc._check_ocr_tools({INSTALLED_VARIABLE: "1"})
+    assert not lease_only["ok"]
+
+    empty_pdf = olc._check_ocr_tools(
+        {
+            "CREDIT_OS_OCR_PDFTOPPM": "",
+            "CREDIT_OS_OCR_TESSERACT": "/usr/bin/tesseract",
+            "CREDIT_OS_OCR_TESSDATA_DIR": str(tmp_path),
+        }
+    )
+    assert not empty_pdf["ok"] and "absolute" in empty_pdf["error"]
+
+    base_explicit = {
+        "CREDIT_OS_OCR_PDFTOPPM": "/opt/homebrew/bin/pdftoppm",
+        "CREDIT_OS_OCR_TESSERACT": "/opt/homebrew/bin/tesseract",
+        "CREDIT_OS_OCR_TESSDATA_DIR": str(tmp_path),
+    }
+    miss_data = olc._check_ocr_tools(base_explicit)
+    assert not miss_data["ok"] and miss_data["tessdata_eng"] is None
+    assert "language_data" in miss_data["error"]
+
+    eng_file = tmp_path / "eng.traineddata"
+    eng_file.write_bytes(b"")
+    empty_data = olc._check_ocr_tools(base_explicit)
+    assert not empty_data["ok"] and empty_data["tessdata_eng"] is None
+    assert "language_data" in empty_data["error"]
+
+    eng_file.write_bytes(b"traineddata")
+    for key in olc.PROVIDER_KEYS:
+        monkeypatch.setenv(key, f"sk-test-{key.lower()}")
+    for key, val in base_explicit.items():
+        monkeypatch.setenv(key, val)
+    (driver := tmp_path / "driver.py").write_text("# fake\n", encoding="utf-8")
+    calls.clear()
+    rep = olc.run_preflight(driver_path=driver, skip_codex_exec=True)
+    assert rep["ok"] is True
+    ok_res = rep["checks"]["ocr_tools"]
+    assert ok_res["ok"] is True
+    assert ok_res["pdftoppm"] == {
+        "path": "/opt/homebrew/bin/pdftoppm",
+        "version": "pdftoppm version 25.0",
+    }
+    assert ok_res["tesseract"] == {
+        "path": "/opt/homebrew/bin/tesseract",
+        "version": "tesseract 5.5",
+    }
+    assert ok_res["tessdata_eng"] == str(eng_file)
+    assert any("pdftoppm" in c[0] for c, _ in calls)
+    assert any("tesseract" in c[0] for c, _ in calls)
+    assert all(k not in env for _, env in calls for k in olc.PROVIDER_KEYS)

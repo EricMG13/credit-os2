@@ -10,6 +10,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -355,20 +356,79 @@ def _first_line(out: str, err: str) -> str:
     return next((s for ln in (out + "\n" + err).splitlines() if (s := ln.strip())), "")
 
 
-def _check_ocr_tools(env: StrMap) -> Obj:
-    pdf_b = env.get("CREDIT_OS_OCR_PDFTOPPM") or shutil.which("pdftoppm")
-    tess_b = env.get("CREDIT_OS_OCR_TESSERACT") or shutil.which("tesseract")
-    if not pdf_b or not tess_b:
-        miss = [n for n, v in (("pdftoppm", pdf_b), ("tesseract", tess_b)) if not v]
-        return {"ok": False, "error": f"missing OCR binary: {', '.join(miss)}"}
+_EXPLICIT_OCR_KEYS = (
+    "CREDIT_OS_OCR_PDFTOPPM",
+    "CREDIT_OS_OCR_TESSERACT",
+    "CREDIT_OS_OCR_TESSDATA_DIR",
+    "CREDIT_OS_INSTALL_LEASE_PAIR",
+)
+
+
+def _explicit_unconfigured(pdf: Path | None, tess: Path | None, comp: str) -> Obj:
+    return {
+        "ok": False,
+        "pdftoppm": {"path": str(pdf) if pdf else None, "version": ""},
+        "tesseract": {"path": str(tess) if tess else None, "version": ""},
+        "tessdata_eng": None,
+        "error": f"OCR unavailable: {comp} unconfigured",
+    }
+
+
+def _is_readable_nonempty_file(path: Path) -> bool:
+    try:
+        st = path.stat()
+        if not stat.S_ISREG(st.st_mode) or st.st_size <= 0:
+            return False
+        with path.open("rb") as handle:
+            return bool(handle.read(1))
+    except OSError:
+        return False
+
+
+def _probe_ocr_binaries(pdf_b: str, tess_b: str, env: StrMap) -> tuple[Obj, Obj, list[str]]:
     p_rc, p_o, p_e = _run_cmd([pdf_b, "-v"], env=env, timeout=15.0)
     t_rc, t_o, t_e = _run_cmd([tess_b, "--version"], env=env, timeout=15.0)
-    eng_ok, eng_p = _find_eng_traineddata(tess_b, env)
     pv, tv = _first_line(p_o, p_e), _first_line(t_o, t_e)
     e1 = ["pdftoppm -v failed"] if p_rc != 0 or not pv else []
     e2 = ["tesseract --version failed"] if t_rc != 0 or not tv else []
-    errs = e1 + e2 + ([] if eng_ok else ["tessdata eng.traineddata not found"])
-    p_inf, t_inf = {"path": pdf_b, "version": pv}, {"path": tess_b, "version": tv}
+    return {"path": pdf_b, "version": pv}, {"path": tess_b, "version": tv}, e1 + e2
+
+
+def _check_explicit_ocr_tools(env: StrMap) -> Obj | None:
+    if not any(name in env for name in _EXPLICIT_OCR_KEYS):
+        return None
+    from deploy_vii.runtime.ocr_environment import settings_from_environment
+
+    try:
+        settings = settings_from_environment(env)
+    except ValueError as exc:
+        return {"ok": False, "error": str(exc)}
+    pdf, tess, td = settings.pdftoppm, settings.tesseract, settings.tessdata_dir
+    if pdf is None or not pdf.is_absolute():
+        return _explicit_unconfigured(pdf, tess, "pdftoppm")
+    if tess is None or not tess.is_absolute():
+        return _explicit_unconfigured(pdf, tess, "tesseract")
+    if td is None or not td.is_absolute() or settings.language != "eng":
+        return _explicit_unconfigured(pdf, tess, "language_data")
+    eng_file = td / f"{settings.language}.traineddata"
+    eng_ok = _is_readable_nonempty_file(eng_file)
+    eng_p = str(eng_file) if eng_ok else None
+    p_inf, t_inf, bin_errs = _probe_ocr_binaries(str(pdf), str(tess), env)
+    errs = bin_errs + ([] if eng_ok else ["OCR unavailable: language_data missing"])
+    res: Obj = {"ok": not errs, "pdftoppm": p_inf, "tesseract": t_inf, "tessdata_eng": eng_p}
+    return {**res, "error": "; ".join(errs)} if errs else res
+
+
+def _check_ocr_tools(env: StrMap) -> Obj:
+    if (explicit := _check_explicit_ocr_tools(env)) is not None:
+        return explicit
+    pdf_b, tess_b = shutil.which("pdftoppm"), shutil.which("tesseract")
+    if not pdf_b or not tess_b:
+        miss = [n for n, v in (("pdftoppm", pdf_b), ("tesseract", tess_b)) if not v]
+        return {"ok": False, "error": f"missing OCR binary: {', '.join(miss)}"}
+    p_inf, t_inf, bin_errs = _probe_ocr_binaries(pdf_b, tess_b, env)
+    eng_ok, eng_p = _find_eng_traineddata(tess_b, env)
+    errs = bin_errs + ([] if eng_ok else ["tessdata eng.traineddata not found"])
     res: Obj = {"ok": not errs, "pdftoppm": p_inf, "tesseract": t_inf, "tessdata_eng": eng_p}
     return {**res, "error": "; ".join(errs)} if errs else res
 
