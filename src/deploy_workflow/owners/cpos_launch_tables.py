@@ -64,7 +64,8 @@ RATE_GRID_RULE = (
     f"{RATE_GRID_PIN}. If you include Interest rate shock, its 100 bp after-hedge cash cost "
     "must copy the magnitude of the written T2F.5 +100 bps cash-interest impact with its "
     "currency and scale. An unsupported after-hedge amount is a reasoned gap. Keep any "
-    "issuer-reported sensitivity distinct.\n\n"
+    "issuer-reported sensitivity distinct. Keep each canonical register's exact `Source Trace` "
+    "column header from the method (never rename it to `Source`).\n\n"
 )
 MARKET_YIELD_PIN = "Market yield chart contract R07 v1"
 MARKET_YIELD_HEADING = _schemas.MARKET_YIELD_HEADING
@@ -399,7 +400,9 @@ def coverage_instructions(module: str, phases: Sequence[str] = ()) -> str:
             "Copy each Instrument data row's Period and values exactly, using the native Size "
             "unit or money unit for an unknown size with unknown currency. Suffix each Field "
             "with (Instrument) and use rating (Instrument / Agency) for each agency column. "
-            "Copy the row's Basis. Keep written gaps and precise digits. Required fields"
+            "Copy each Instrument data row's Basis verbatim into every Coverage row for that "
+            "instrument (do not shorten or specialize Basis per field). Keep written gaps and "
+            "precise digits. Required fields"
         )
     units = "; ".join(f"{field}: {unit}" for field, unit in fields.items())
     paragraph = (
@@ -449,7 +452,9 @@ def split_cell_instructions(module: str, phases: Sequence[str] = ()) -> str:
         "T3D.6. If the evidence supports only a direction or a level is unassessed, write "
         f"`Not assessed` for that level. If there are no applicable paths, write one row "
         f"`| {NO_ASSESSED_PATH} | Not assessed | Not assessed |` and give the reason in "
-        "Limitations. Keep the T3D.6 register with its method evidence.\n\n"
+        "Limitations. Keep the T3D.6 register with its method evidence. Keep each canonical "
+        "register's exact `Source Trace` column header from the method (never rename it to "
+        "`Source`).\n\n"
     )
 
 

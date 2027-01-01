@@ -2104,19 +2104,20 @@ def test_the_lite_pathway_runs_end_to_end_to_a_verified_delivery_with_a_syntheti
 # 2026-12-29 (Slice 6): SOURCES_RULES adds 258 characters per instruction, excluding CP-8.
 # 2026-12-30 (P1): CP-1A coverage period rule adds 77 characters to CP-1A pathways.
 # 2026-12-31 (Slice 4): CP-1D rule adds 95 chars; CP-5 YAML/T5.9 rule adds 521 chars.
+# 2026-12-31 (Slice 5A): CP-3 Basis adds 117 chars; CP-2E and CP-3C Source Trace add 113 each.
 INSTRUCTION_BUDGET = {
     "credit_screening": 372_201,
-    "deep_credit_assessment": 1_909_718,
+    "deep_credit_assessment": 1_910_061,
     # Owner, 2026-11-26 (PR 7a): every module a custom run offers is one of Deep's and is sent
     # Deep's request, so Deep's ceiling bounds any custom selection.
-    "custom": 1_909_718,
+    "custom": 1_910_061,
     "lite_credit_assessment": 743_923,
-    "credit_snapshot": 1_712_958,
-    "covenant_refinancing": 1_199_019,
-    "distressed_restructuring": 1_236_432,
-    "earnings_update": 705_921,
-    "portfolio_decision": 989_572,
-    "relative_value": 1_137_310,
+    "credit_snapshot": 1_713_301,
+    "covenant_refinancing": 1_199_245,
+    "distressed_restructuring": 1_236_545,
+    "earnings_update": 706_034,
+    "portfolio_decision": 989_802,
+    "relative_value": 1_137_653,
     "short_snapshot": 172_623,
 }
 
@@ -2605,6 +2606,44 @@ def test_cp1d_coverage_period_rule_requires_one_period_and_basis():
     assert "Basis column" in cp1d
     assert "CP-1D fields" not in cpos_launch.coverage_instructions("CP-1A")
     assert "CP-1D fields" not in cpos_launch.coverage_instructions("CP-2G")
+
+
+def test_cp3_coverage_rule_requires_verbatim_basis():
+    cp3 = cpos_launch.coverage_instructions("CP-3")
+    expected = (
+        "Copy each Instrument data row's Basis verbatim into every Coverage row for that "
+        "instrument (do not shorten or specialize Basis per field)."
+    )
+    assert expected in cp3
+    assert "do not shorten or specialize Basis per field" not in (
+        cpos_launch.coverage_instructions("CP-1")
+    )
+    assert "do not shorten or specialize Basis per field" not in (
+        cpos_launch.coverage_instructions("CP-3C")
+    )
+
+
+def test_cp3c_and_cp2e_require_source_trace_header_and_keep_pins(tmp_path):
+    sentence = (
+        "Keep each canonical register's exact `Source Trace` column header from the method "
+        "(never rename it to `Source`)."
+    )
+    cp3c = cpos_launch.split_cell_instructions("CP-3C")
+    assert sentence in cp3c
+    assert cp3c.endswith("\n\n")
+    assert sentence in cpos_launch.RATE_GRID_RULE
+    assert cpos_launch.RATE_GRID_RULE.endswith("\n\n")
+    assert "never rename it to `Source`" not in cpos_launch.TRANSPORT_RULES
+    assert "never rename it to `Source`" not in cpos_launch.split_cell_instructions("CP-3")
+    assert "never rename it to `Source`" not in cpos_launch.split_cell_instructions("CP-4")
+
+    _, texts = all_instructions(tmp_path, "relative_value")
+    assert f"\n\n{cpos_launch.SPLIT_CELLS_PIN}." in texts["CP-3C"]
+    assert sentence in texts["CP-3C"]
+    assert f"\n\n{cpos_launch.RATE_GRID_PIN}." in texts["CP-2E"]
+    assert sentence in texts["CP-2E"]
+    assert "never rename it to `Source`" not in texts["CP-1"]
+    assert "never rename it to `Source`" not in texts["CP-3"]
 
 
 def test_cp5_transport_rules_waive_non_blocked_yaml_and_require_t59_module_codes():

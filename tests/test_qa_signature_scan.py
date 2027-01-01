@@ -1245,3 +1245,63 @@ def test_case_comparison_is_ambiguous(run_copy: Path, label: str) -> None:
         run_copy, f"### {label}\n| Year | FCF |\n| 2025 | 14 |", case="DOWNSIDE", fcf=14
     )
     assert report["S6_rows_compared"] == 0
+
+
+def test_s6_omits_cp2g_when_manifest_excludes_cp2g(run_copy: Path) -> None:
+    (run_copy / "deliveries/d1/CP-2G.md").unlink()
+    (run_copy / "workflow.json").write_text(
+        json.dumps({"instructions": {"CP-0": {"path": "x"}, "CP-1": {"path": "y"}}}),
+        encoding="utf-8",
+    )
+
+    report = SCAN.scan_run(run_copy)
+    assert "CP-2G" not in report
+    assert not report.get("read_errors")
+
+    (run_copy / "deliveries/d1/forecast_exact.json").unlink()
+    empty_delivery_report = SCAN.scan_run(run_copy)
+    assert "CP-2G" not in empty_delivery_report
+    assert not empty_delivery_report.get("read_errors")
+
+
+def test_s6_flags_cp2g_when_manifest_includes_cp2g_and_handoff_missing(run_copy: Path) -> None:
+    (run_copy / "deliveries/d1/CP-2G.md").unlink()
+    (run_copy / "workflow.json").write_text(
+        json.dumps({"instructions": {"CP-0": {"path": "x"}, "CP-2G": {"path": "y"}}}),
+        encoding="utf-8",
+    )
+
+    report = SCAN.scan_run(run_copy)
+    assert "CP-2G" in report
+    assert report["CP-2G"]["S6_complete"] is False
+
+
+def test_s6_fails_closed_on_dangling_cp2g_symlink(run_copy: Path) -> None:
+    cp2g = run_copy / "deliveries/d1/CP-2G.md"
+    cp2g.unlink()
+    cp2g.symlink_to("missing.md")
+    (run_copy / "workflow.json").write_text(
+        json.dumps({"instructions": {"CP-0": {"path": "x"}, "CP-1": {"path": "y"}}}),
+        encoding="utf-8",
+    )
+
+    report = SCAN.scan_run(run_copy)
+    assert "CP-2G" in report
+    assert report["CP-2G"]["S6_complete"] is False
+
+
+def test_s6_fails_closed_on_corrupt_or_empty_manifest(run_copy: Path) -> None:
+    (run_copy / "deliveries/d1/CP-2G.md").unlink()
+    workflow = run_copy / "workflow.json"
+    workflow.write_text("{corrupt", encoding="utf-8")
+
+    corrupt_report = SCAN.scan_run(run_copy)
+    assert "CP-2G" in corrupt_report
+    assert corrupt_report["CP-2G"]["S6_complete"] is False
+    assert [err["path"] for err in corrupt_report["read_errors"]] == [str(workflow)]
+
+    workflow.write_text(json.dumps({"instructions": {}}), encoding="utf-8")
+    empty_report = SCAN.scan_run(run_copy)
+    assert "CP-2G" in empty_report
+    assert empty_report["CP-2G"]["S6_complete"] is False
+    assert not empty_report.get("read_errors")
