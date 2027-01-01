@@ -6,6 +6,7 @@ import io
 import json
 import logging
 import lzma
+import math
 import posixpath
 import re
 import shutil
@@ -35,6 +36,9 @@ from deploy_vii.ocr_runtime import OcrSettings
 from deploy_vii.ocr_selection import OCR_UNAVAILABLE_MARK, check_ocr, limitation
 from deploy_vii.pdf_text import (
     ENCRYPTED_PDF_ERROR,
+    check_pypdf_encryption,
+    extract_pdf_page_sizes,
+    extract_pdf_pages_and_sizes,
     has_usable_page_text,
     is_pypdf_encryption_error,
     lines_to_markdown,
@@ -289,10 +293,22 @@ def _ocr_failure(error: Exception, settings: OcrSettings | None) -> str:
     return reason
 
 
+def _dpi_from_size(width_pt: float, height_pt: float) -> int:
+    """300, or lower so that the longest rendered side is at most `OCR_MAX_PIXELS`."""
+    try:
+        width = abs(float(width_pt))
+        height = abs(float(height_pt))
+    except (TypeError, ValueError, OverflowError):
+        return 300
+    if not (math.isfinite(width) and math.isfinite(height)):
+        return 300
+    longest = max(width, height)
+    return max(1, int(min(300, OCR_MAX_PIXELS * 72 / longest))) if longest > 0 else 300
+
+
 def _dpi(page: PageObject) -> int:
     """300, or lower so that the longest rendered side is at most `OCR_MAX_PIXELS`."""
-    longest = max(abs(float(page.mediabox.width)), abs(float(page.mediabox.height)))
-    return int(min(300, OCR_MAX_PIXELS * 72 / longest)) if longest > 0 else 300
+    return _dpi_from_size(page.mediabox.width, page.mediabox.height)
 
 
 _PERCENT = re.compile(r"(?<![\d.,])(\d+(?:\.\d+)?) ?%")
@@ -333,7 +349,9 @@ class _Ocr:
             (Path(self._directory.name) / "in.pdf").write_bytes(self.raw)
         return Path(self._directory.name) / "in.pdf"
 
-    def page(self, locator: str, number: int, page: PageObject) -> tuple[str | None, str]:
+    def page(
+        self, locator: str, number: int, page: PageObject | tuple[float, float]
+    ) -> tuple[str | None, str]:
         """A page with no text: the OCR text to keep (None when none) and its limitation."""
         text, detail = self._read(locator, number, page)
         if text is None:
@@ -366,13 +384,24 @@ class _Ocr:
                 self.had_failure = True
                 LOGGER.warning("%s", self._unavailable_reason)
 
-    def _run_page(self, number: int, page: PageObject) -> str:
+    def _page_dpi(self, page: PageObject | tuple[float, float]) -> int:
+        if isinstance(page, tuple):
+            return _dpi_from_size(page[0], page[1])
+        return _dpi(page)
+
+    def _run_page(self, number: int, page: PageObject | tuple[float, float]) -> str:
+        dpi = self._page_dpi(page)
         if self.settings is not None:
-            return _ocr_page(self._file(), number, _dpi(page), self.settings)
-        return _ocr_page(self._file(), number, _dpi(page))
+            return _ocr_page(self._file(), number, dpi, self.settings)
+        return _ocr_page(self._file(), number, dpi)
 
     def _read(
-        self, locator: str, number: int, page: PageObject, *, image: bool = False
+        self,
+        locator: str,
+        number: int,
+        page: PageObject | tuple[float, float],
+        *,
+        image: bool = False,
     ) -> tuple[str | None, str]:
         """The OCR text and `(tesseract X); verify ...`, or None and why no text was kept. On an
         image page a percentage above 100 is also flagged: a chart's 100% has been read as 400%.
@@ -552,22 +581,87 @@ def pdf_page_text(page: PageObject) -> tuple[str, str | None]:
     return f"{layout}\n\n{PLAIN_HEADER}\n{plain}", APPENDED
 
 
+_ENCRYPTION_FALLBACK_LIMITATION = (
+    "Extracted via pypdfium2 encryption fallback; per-page raw content-stream size "
+    "and image-heavy page OCR checks were unavailable."
+)
+
+
+def _pdf_content_from_pypdfium2(raw: bytes, settings: OcrSettings | None) -> Extraction | None:
+    fallback = extract_pdf_pages_and_sizes(raw)
+    if fallback is None:
+        return None
+    ocr = _Ocr(raw, settings) if settings is not None else _Ocr(raw)
+    with closing(ocr):
+        return _pdf_pages_from_fallback(fallback[0], fallback[1], ocr)
+
+
 def pdf_content(raw: bytes, settings: OcrSettings | None = None) -> Extraction:
+    reader_encrypted: bool | None = None
     try:
         with pypdf_reader_context():
             reader = PdfReader(io.BytesIO(raw), strict=True)
-        if reader.is_encrypted:
-            raise ValueError(ENCRYPTED_PDF_ERROR)
+            reader_encrypted = bool(reader.is_encrypted)
+        check_pypdf_encryption(reader)
         if len(reader.pages) > pdf_text.MAX_PDF_PAGES:
             raise ValueError(f"PDF exceeds page limit ({pdf_text.MAX_PDF_PAGES})")
         pages = list(reader.pages)
     # pypdf meets a damaged trailer or page tree (a number where a dictionary belongs, an object
     # that is a reference to itself) with AttributeError; the document has no readable structure.
     except (AttributeError, DependencyError, NotImplementedError) as error:
+        if (
+            reader_encrypted is not False
+            and isinstance(error, (DependencyError, NotImplementedError))
+            and is_pypdf_encryption_error(error)
+        ):
+            extracted = _pdf_content_from_pypdfium2(raw, settings)
+            if extracted is not None:
+                return extracted
         raise_pypdf_error(error)
     ocr = _Ocr(raw, settings) if settings is not None else _Ocr(raw)
-    with closing(ocr):
-        return _pdf_pages(pages, ocr)
+    try:
+        with closing(ocr):
+            return _pdf_pages(pages, ocr)
+    except ValueError as error:
+        cause = error.__cause__
+        if (
+            reader_encrypted
+            and isinstance(cause, (DependencyError, NotImplementedError))
+            and is_pypdf_encryption_error(cause)
+        ):
+            extracted = _pdf_content_from_pypdfium2(raw, settings)
+            if extracted is not None:
+                return extracted
+        raise
+
+
+def _ocr_pdf_targets(raw: bytes, pages: list[str]) -> list[PageObject | tuple[float, float]] | None:
+    try:
+        with pypdf_reader_context():
+            reader = PdfReader(io.BytesIO(raw))
+        check_pypdf_encryption(reader)
+        objects: list[PageObject | tuple[float, float]] = list(reader.pages)
+        if len(objects) != len(pages):
+            raise ValueError(f"{len(objects)} pages, {len(pages)} read")
+        return objects
+    except _OCR_PDF_READER_ERRORS as error:
+        if isinstance(error, (DependencyError, NotImplementedError)) and (
+            is_pypdf_encryption_error(error)
+        ):
+            try:
+                sizes = extract_pdf_page_sizes(raw)
+            except ValueError as fallback_error:
+                LOGGER.warning(
+                    "OCR fallback skipped: %s: %s",
+                    type(fallback_error).__name__,
+                    fallback_error,
+                )
+                return None
+            if sizes is not None and len(sizes) == len(pages):
+                targets: list[PageObject | tuple[float, float]] = list(sizes)
+                return targets
+        LOGGER.warning("OCR fallback skipped: %s: %s", type(error).__name__, error)
+        return None
 
 
 def ocr_pdf_pages(raw: bytes, pages: list[str], settings: OcrSettings | None = None) -> list[str]:
@@ -579,26 +673,21 @@ def ocr_pdf_pages(raw: bytes, pages: list[str], settings: OcrSettings | None = N
     another page of the file has text: a file with none stays all empty and is still refused.
     A file with no empty or near-empty page is returned as it is, without being read again."""
     reset_last_ocr_failure()
-    if all(_visible(text) >= OCR_TEXT_LIMIT for text in pages):
-        return pages
-    try:
-        with pypdf_reader_context():
-            objects = list(PdfReader(io.BytesIO(raw)).pages)
-        if len(objects) != len(pages):
-            raise ValueError(f"{len(objects)} pages, {len(pages)} read")
-    except _OCR_PDF_READER_ERRORS as error:
-        LOGGER.warning("OCR fallback skipped: %s: %s", type(error).__name__, error)
-        return pages
     total_chars = sum(len(text) for text in pages)
     if total_chars > pdf_text.MAX_PDF_TEXT_CHARS:
         raise ValueError("extracted PDF text exceeds limit")
+    if all(_visible(text) >= OCR_TEXT_LIMIT for text in pages):
+        return pages
+    targets = _ocr_pdf_targets(raw, pages)
+    if targets is None:
+        return pages
     ocr = _Ocr(raw, settings) if settings is not None else _Ocr(raw)
     read: list[tuple[str, str | None]] = []
     with closing(ocr):
-        for index, (text, page) in enumerate(zip(pages, objects, strict=True), 1):
+        for index, (text, target) in enumerate(zip(pages, targets, strict=True), 1):
             remaining = pdf_text.MAX_PDF_TEXT_CHARS - total_chars
             page_text, unread, added_chars = _ocr_page_result(
-                ocr, index, text, page, max_chars=remaining
+                ocr, index, text, target, max_chars=remaining
             )
             total_chars += added_chars
             read.append((page_text, unread))
@@ -609,7 +698,7 @@ def ocr_pdf_pages(raw: bytes, pages: list[str], settings: OcrSettings | None = N
 
 
 def _ocr_page_result(
-    ocr: _Ocr, index: int, text: str, page: PageObject, *, max_chars: int
+    ocr: _Ocr, index: int, text: str, page: PageObject | tuple[float, float], *, max_chars: int
 ) -> tuple[str, str | None, int]:
     """The page's handoff text, any unread reason, and the OCR markdown character count added."""
     locator = f"page:{index}"
@@ -619,7 +708,7 @@ def _ocr_page_result(
             return text, (None if note == EMPTY_PAGE else note), 0
         md = lines_to_markdown(kept, max_chars=max_chars)
         return f"[{note}]\n{md}", None, len(md)
-    if not _mostly_image(text, page):
+    if isinstance(page, tuple) or not _mostly_image(text, page):
         return text, None, 0
     added, note = ocr.image_page(locator, index, page)
     if added is None:
@@ -634,6 +723,74 @@ def _within_text_limit(total_chars: int, text: str) -> int:
     if total_chars > pdf_text.MAX_PDF_TEXT_CHARS:
         raise ValueError("extracted PDF text exceeds limit")
     return total_chars
+
+
+def _build_pdf_extraction(
+    spans: list[Span],
+    coverage: list[Coverage],
+    ocr: _Ocr,
+    *,
+    extra_limitations: tuple[str, ...] = (),
+) -> Extraction:
+    notices = []
+    if ocr.read_pages:
+        notices.append(
+            f"OCR (tesseract {ocr.version}) read {len(ocr.read_pages)} page(s) with no text "
+            f"layer: {', '.join(ocr.read_pages)}."
+        )
+    if ocr.added_pages:
+        notices.append(
+            f"OCR (tesseract {ocr.version}) added text to {len(ocr.added_pages)} page(s) that "
+            f"are mostly an image: {', '.join(ocr.added_pages)}."
+        )
+    notice = " ".join(notices) or "No OCR performed."
+    return Extraction(
+        spans=tuple(spans),
+        coverage=tuple(coverage),
+        limitations=(
+            (
+                "PDF text/layout extracted only; visual tables, charts, image regions and reading "
+                "order require fidelity review. "
+            )
+            + notice,
+            *extra_limitations,
+        ),
+        ocr_version=ocr.version if ocr.read_pages or ocr.added_pages else None,
+    )
+
+
+def _pdf_pages_from_fallback(
+    page_texts: list[str], page_sizes: list[tuple[float, float]], ocr: _Ocr
+) -> Extraction:
+    if len(page_texts) > pdf_text.MAX_PDF_PAGES:
+        raise ValueError(f"PDF exceeds page limit ({pdf_text.MAX_PDF_PAGES})")
+    spans: list[Span] = []
+    coverage: list[Coverage] = []
+    total_chars = 0
+    for index, (text, size) in enumerate(zip(page_texts, page_sizes, strict=True), 1):
+        locator = f"page:{index}"
+        if text.strip():
+            total_chars = _within_text_limit(total_chars, text)
+            spans.append(Span(locator=locator, text=text))
+            coverage.append(Coverage(locator=locator, status="retained", limitation=None))
+            continue
+        kept, page_limitation = ocr.page(locator, index, size)
+        if kept is None:
+            total_chars = _within_text_limit(total_chars, text)
+            spans.append(Span(locator=locator, text=text))
+            coverage.append(Coverage(locator=locator, status="empty", limitation=page_limitation))
+        else:
+            total_chars = _within_text_limit(total_chars, kept)
+            spans.append(Span(locator=locator, text=kept))
+            coverage.append(
+                Coverage(locator=locator, status="retained", limitation=page_limitation)
+            )
+    return _build_pdf_extraction(
+        spans,
+        coverage,
+        ocr,
+        extra_limitations=(_ENCRYPTION_FALLBACK_LIMITATION,),
+    )
 
 
 def _pdf_pages(pages: list[PageObject], ocr: _Ocr) -> Extraction:
@@ -696,27 +853,7 @@ def _pdf_pages(pages: list[PageObject], ocr: _Ocr) -> Extraction:
             total_chars = _within_text_limit(total_chars, kept)
             spans.append(Span(locator=locator, text=kept))
             coverage.append(Coverage(locator=locator, status="retained", limitation=limitation))
-    notices = []
-    if ocr.read_pages:
-        notices.append(
-            f"OCR (tesseract {ocr.version}) read {len(ocr.read_pages)} page(s) with no text "
-            f"layer: {', '.join(ocr.read_pages)}."
-        )
-    if ocr.added_pages:
-        notices.append(
-            f"OCR (tesseract {ocr.version}) added text to {len(ocr.added_pages)} page(s) that "
-            f"are mostly an image: {', '.join(ocr.added_pages)}."
-        )
-    notice = " ".join(notices) or "No OCR performed."
-    return Extraction(
-        spans=tuple(spans),
-        coverage=tuple(coverage),
-        limitations=(
-            "PDF text/layout extracted only; visual tables, charts, image regions and reading "
-            "order require fidelity review. " + notice,
-        ),
-        ocr_version=ocr.version if ocr.read_pages or ocr.added_pages else None,
-    )
+    return _build_pdf_extraction(spans, coverage, ocr)
 
 
 class Refusal(StrEnum):

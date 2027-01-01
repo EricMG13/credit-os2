@@ -53,8 +53,10 @@ from deploy_vii.model.frame import Cell
 from deploy_vii.model.metrics import _ratio
 from deploy_vii.ocr_runtime import OcrSettings
 from deploy_vii.pdf_text import (
-    ENCRYPTED_PDF_ERROR,
+    check_pypdf_encryption,
+    extract_pdf_cover_pages,
     extract_pdf_pages,
+    is_pypdf_encryption_error,
     pypdf_reader_context,
     raise_pypdf_error,
 )
@@ -170,6 +172,8 @@ log = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     from contextlib import AbstractContextManager
+
+    from pypdf import PdfReader
 
     from deploy_workflow.handoff_contract import HandoffTask
 
@@ -956,37 +960,50 @@ def _read_pages(name: str, raw: bytes, **options: Unpack[OcrOptions]) -> list[st
     return [text[i : i + 12000] for i in range(0, len(text), 12000)] or [""]
 
 
+def _cover_pages_from_reader(reader: PdfReader, limit: int) -> list[str]:
+    if len(reader.pages) > pdf_text.MAX_PDF_PAGES:
+        raise ValueError(f"PDF exceeds page limit ({pdf_text.MAX_PDF_PAGES})")
+    pages: list[str] = []
+    has_text = False
+    total_chars = 0
+    for page in reader.pages:
+        content = page.get_contents()
+        if content is not None and len(content.get_data()) > pdf_text.MAX_PDF_BYTES:
+            raise ValueError("PDF page content stream exceeds size limit")
+        text = pdf_page_text(page)[0]
+        total_chars += len(text)
+        if total_chars > pdf_text.MAX_PDF_TEXT_CHARS:
+            raise ValueError("extracted PDF text exceeds limit")
+        text = text if pdf_text.has_usable_page_text(text) else ""
+        pages.append(text)
+        has_text = has_text or bool(text.strip())
+        if len(pages) >= limit and has_text:
+            break
+    return pages
+
+
 def _read_pypdf_cover(raw: bytes, limit: int) -> list[str]:
     from pypdf import PdfReader
     from pypdf.errors import DependencyError
 
     if len(raw) > pdf_text.MAX_PDF_BYTES:
         raise ValueError("PDF exceeds size limit")
+    reader_encrypted: bool | None = None
     try:
         with pypdf_reader_context():
             reader = PdfReader(io.BytesIO(raw))
-        if reader.is_encrypted:
-            raise ValueError(ENCRYPTED_PDF_ERROR)
-        if len(reader.pages) > pdf_text.MAX_PDF_PAGES:
-            raise ValueError(f"PDF exceeds page limit ({pdf_text.MAX_PDF_PAGES})")
-        pages: list[str] = []
-        has_text = False
-        total_chars = 0
-        for page in reader.pages:
-            content = page.get_contents()
-            if content is not None and len(content.get_data()) > pdf_text.MAX_PDF_BYTES:
-                raise ValueError("PDF page content stream exceeds size limit")
-            text = pdf_page_text(page)[0]
-            total_chars += len(text)
-            if total_chars > pdf_text.MAX_PDF_TEXT_CHARS:
-                raise ValueError("extracted PDF text exceeds limit")
-            text = text if pdf_text.has_usable_page_text(text) else ""
-            pages.append(text)
-            has_text = has_text or bool(text.strip())
-            if len(pages) >= limit and has_text:
-                break
-        return pages
+            reader_encrypted = bool(reader.is_encrypted)
+        check_pypdf_encryption(reader)
+        return _cover_pages_from_reader(reader, limit)
     except (AttributeError, DependencyError, NotImplementedError) as error:
+        if (
+            reader_encrypted is not False
+            and isinstance(error, (DependencyError, NotImplementedError))
+            and is_pypdf_encryption_error(error)
+        ):
+            cover = extract_pdf_cover_pages(raw, limit=limit)
+            if cover is not None:
+                return cover
         raise_pypdf_error(error)
 
 

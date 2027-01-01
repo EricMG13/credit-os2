@@ -18,7 +18,8 @@ from typing import Any
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
-from pypdf import PdfReader, PdfWriter
+from pypdf import PasswordType, PdfReader, PdfWriter
+from pypdf.constants import UserAccessPermissions
 from pypdf.errors import DependencyError, PyPdfError
 from pypdf.generic import (
     ArrayObject,
@@ -28,7 +29,7 @@ from pypdf.generic import (
     NumberObject,
 )
 
-from deploy_vii import pdf_text, preparation
+from deploy_vii import pdf_text, preparation, second_reading
 from deploy_vii.pdf_text import (
     ENCRYPTED_PDF_ERROR,
     MAX_PDF_BYTES,
@@ -55,6 +56,7 @@ def _make_pdf(
     *,
     user_password: str | None = None,
     owner_password: str | None = None,
+    permissions_flag: int = -4,
 ) -> bytes:
     writer = PdfWriter()
     font = writer._add_object(
@@ -78,6 +80,7 @@ def _make_pdf(
         writer.encrypt(
             user_password=user_password or "",
             owner_password=owner_password or "owner-secret",
+            permissions_flag=UserAccessPermissions(permissions_flag),
         )
     out = io.BytesIO()
     writer.write(out)
@@ -197,12 +200,32 @@ def test_extract_pdf_pages_normalizes_crlf_when_markdown_false(
 
 def test_extract_pdf_pages_refuses_user_and_owner_encrypted_pdfs() -> None:
     user_enc = _make_pdf([_text_stream("Secret")], user_password="user", owner_password="owner")
-    with pytest.raises(ValueError, match=ENCRYPTED_PDF_ERROR):
-        extract_pdf_pages(user_enc)
+    owner_no_copy = _make_pdf(
+        [_text_stream("No copy")],
+        user_password="",
+        owner_password="owner",
+        permissions_flag=-4 & ~pdf_text.PDF_COPY_PERMISSION_BIT,
+    )
+    for refused in (user_enc, owner_no_copy):
+        with pytest.raises(ValueError, match=ENCRYPTED_PDF_ERROR):
+            extract_pdf_pages(refused)
+        with pytest.raises(ValueError, match=ENCRYPTED_PDF_ERROR):
+            handoff.pdf_cover_pages(refused, limit=3)
+        with pytest.raises(ValueError, match=ENCRYPTED_PDF_ERROR):
+            preparation.pdf_content(refused)
+        with pytest.raises(ValueError, match=ENCRYPTED_PDF_ERROR):
+            second_reading._dpis(refused)
 
-    owner_enc = _make_pdf([_text_stream("Owner only")], user_password="", owner_password="owner")
-    with pytest.raises(ValueError, match=ENCRYPTED_PDF_ERROR):
-        extract_pdf_pages(owner_enc)
+    owner_copy_ok = _make_pdf(
+        [_text_stream("Owner copy ok")],
+        user_password="",
+        owner_password="owner",
+        permissions_flag=-4,
+    )
+    assert extract_pdf_pages(owner_copy_ok) == ["Owner copy ok"]
+    assert handoff.pdf_cover_pages(owner_copy_ok, limit=3) == ["Owner copy ok"]
+    assert "Owner copy ok" in preparation.pdf_content(owner_copy_ok).spans[0].text
+    assert second_reading._dpis(owner_copy_ok) == [300]
 
 
 def test_extract_pdf_pages_encrypted_refusal_on_pypdf_fallback(
@@ -210,10 +233,32 @@ def test_extract_pdf_pages_encrypted_refusal_on_pypdf_fallback(
 ) -> None:
     monkeypatch.setattr(pdf_text, "_load_pypdfium2", lambda: None)
     user_enc = _make_pdf([_text_stream("Secret")], user_password="user", owner_password="owner")
-    with pytest.raises(ValueError, match=ENCRYPTED_PDF_ERROR):
-        extract_pdf_pages(user_enc)
-    with pytest.raises(ValueError, match=ENCRYPTED_PDF_ERROR):
-        handoff.pdf_cover_pages(user_enc, limit=3)
+    owner_no_copy = _make_pdf(
+        [_text_stream("No copy")],
+        user_password="",
+        owner_password="owner",
+        permissions_flag=-4 & ~pdf_text.PDF_COPY_PERMISSION_BIT,
+    )
+    for refused in (user_enc, owner_no_copy):
+        with pytest.raises(ValueError, match=ENCRYPTED_PDF_ERROR):
+            extract_pdf_pages(refused)
+        with pytest.raises(ValueError, match=ENCRYPTED_PDF_ERROR):
+            handoff.pdf_cover_pages(refused, limit=3)
+        with pytest.raises(ValueError, match=ENCRYPTED_PDF_ERROR):
+            preparation.pdf_content(refused)
+        with pytest.raises(ValueError, match=ENCRYPTED_PDF_ERROR):
+            second_reading._dpis(refused)
+
+    owner_copy_ok = _make_pdf(
+        [_text_stream("Owner copy ok")],
+        user_password="",
+        owner_password="owner",
+        permissions_flag=pdf_text.PDF_COPY_PERMISSION_BIT,
+    )
+    assert extract_pdf_pages(owner_copy_ok) == ["Owner copy ok"]
+    assert handoff.pdf_cover_pages(owner_copy_ok, limit=3) == ["Owner copy ok"]
+    assert "Owner copy ok" in preparation.pdf_content(owner_copy_ok).spans[0].text
+    assert second_reading._dpis(owner_copy_ok) == [300]
 
 
 def test_extract_pdf_pages_corrupt_pdf_falls_back_to_pypdf_and_raises_pypdferror() -> None:
@@ -1642,3 +1687,219 @@ def test_pypdf_path_change_between_imports_does_not_break_reader(tmp_path: Path)
         check=False,
     )
     assert proc.returncode == 0, proc.stderr or proc.stdout
+
+
+class _FakePdfiumTextPage:
+    def __init__(self, text: str) -> None:
+        self._text = text
+
+    def get_text_bounded(self) -> str:
+        return self._text
+
+    def close(self) -> None:
+        return None
+
+
+class _FakePdfiumPage:
+    def __init__(self, text: str, size: tuple[float, float]) -> None:
+        self._text = text
+        self._size = size
+
+    def get_textpage(self) -> _FakePdfiumTextPage:
+        return _FakePdfiumTextPage(self._text)
+
+    def get_size(self) -> tuple[float, float]:
+        return self._size
+
+    def close(self) -> None:
+        return None
+
+
+class _FakePdfiumDoc:
+    raw = object()
+
+    def __init__(self, pages: list[tuple[str, tuple[float, float]]]) -> None:
+        self._pages = pages
+
+    def __len__(self) -> int:
+        return len(self._pages)
+
+    def __getitem__(self, index: int) -> _FakePdfiumPage:
+        text, size = self._pages[index]
+        return _FakePdfiumPage(text, size)
+
+    def close(self) -> None:
+        return None
+
+
+def _fake_pdfium_mod(pages: list[tuple[str, tuple[float, float]]]) -> Any:
+    return SimpleNamespace(
+        PdfiumError=RuntimeError,
+        PdfDocument=lambda _raw: _FakePdfiumDoc(pages),
+    )
+
+
+def test_pdfium_doc_permissions_fail_closed_and_allow_copy_bit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    plain_pdf = _make_pdf([_text_stream("Owner copy ok")])
+    fake_mod = _fake_pdfium_mod([("Owner copy ok", (612.0, 792.0))])
+
+    for bad_raw in (
+        type("NoPermsAttr", (), {"FPDF_GetSecurityHandlerRevision": staticmethod(lambda _: 6)})(),
+        *(
+            type(
+                "BadPerms",
+                (),
+                {
+                    "FPDF_GetSecurityHandlerRevision": staticmethod(lambda _: 6),
+                    "FPDF_GetDocPermissions": staticmethod(lambda _, v=bad_perm: v),
+                },
+            )()
+            for bad_perm in (None, True, False, -1, 0, 0x04)
+        ),
+    ):
+        monkeypatch.setattr(pdf_text, "_load_pypdfium2", lambda r=bad_raw: (fake_mod, r))
+        with pytest.raises(ValueError, match=ENCRYPTED_PDF_ERROR):
+            extract_pdf_pages(plain_pdf)
+        with pytest.raises(ValueError, match=ENCRYPTED_PDF_ERROR):
+            pdf_text.extract_pdf_cover_pages(plain_pdf, limit=3)
+        with pytest.raises(ValueError, match=ENCRYPTED_PDF_ERROR):
+            pdf_text.extract_pdf_page_sizes(plain_pdf)
+        with pytest.raises(ValueError, match=ENCRYPTED_PDF_ERROR):
+            pdf_text.extract_pdf_pages_and_sizes(plain_pdf)
+
+    good_raw = type(
+        "GoodPerms",
+        (),
+        {
+            "FPDF_GetSecurityHandlerRevision": staticmethod(lambda _: 6),
+            "FPDF_GetDocPermissions": staticmethod(lambda _: pdf_text.PDF_COPY_PERMISSION_BIT),
+        },
+    )()
+    monkeypatch.setattr(pdf_text, "_load_pypdfium2", lambda: (fake_mod, good_raw))
+    assert extract_pdf_pages(plain_pdf) == ["Owner copy ok"]
+    assert pdf_text.extract_pdf_cover_pages(plain_pdf, limit=3) == ["Owner copy ok"]
+    assert pdf_text.extract_pdf_page_sizes(plain_pdf) == [(612.0, 792.0)]
+    assert pdf_text.extract_pdf_pages_and_sizes(plain_pdf) == (
+        ["Owner copy ok"],
+        [(612.0, 792.0)],
+    )
+
+
+def test_check_pypdf_encryption_fail_closed_and_pypdfium2_encryption_fallbacks(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    for res, valid, bad_perms in (
+        (PasswordType.USER_PASSWORD, True, None),
+        (PasswordType.USER_PASSWORD, True, True),
+        (PasswordType.USER_PASSWORD, True, False),
+        (PasswordType.USER_PASSWORD, True, 0x04),
+        (PasswordType.USER_PASSWORD, False, UserAccessPermissions.EXTRACT),
+        (PasswordType.USER_PASSWORD, None, UserAccessPermissions.EXTRACT),
+        (PasswordType.OWNER_PASSWORD, True, UserAccessPermissions.EXTRACT),
+        (PasswordType.NOT_DECRYPTED, True, UserAccessPermissions.EXTRACT),
+    ):
+        bad_reader = SimpleNamespace(
+            is_encrypted=True,
+            decrypt=lambda _pw, r=res: r,
+            are_permissions_valid=valid,
+            user_access_permissions=bad_perms,
+        )
+        with pytest.raises(ValueError, match=ENCRYPTED_PDF_ERROR):
+            pdf_text.check_pypdf_encryption(bad_reader)
+    ok_reader = SimpleNamespace(
+        is_encrypted=True,
+        decrypt=lambda _pw: PasswordType.USER_PASSWORD,
+        are_permissions_valid=True,
+        user_access_permissions=UserAccessPermissions.EXTRACT,
+    )
+    pdf_text.check_pypdf_encryption(ok_reader)
+
+    fake_mod = _fake_pdfium_mod([("Page 1 text", (612.0, 792.0)), ("", (1224.0, 1584.0))])
+    good_raw = type(
+        "GoodPerms",
+        (),
+        {
+            "FPDF_GetSecurityHandlerRevision": staticmethod(lambda _: 6),
+            "FPDF_GetDocPermissions": staticmethod(lambda _: pdf_text.PDF_COPY_PERMISSION_BIT),
+        },
+    )()
+    monkeypatch.setattr(pdf_text, "_load_pypdfium2", lambda: (fake_mod, good_raw))
+
+    def raise_aes(*_args: object, **_kwargs: object) -> object:
+        raise DependencyError("cryptography>=3.1 is required for AES algorithm")
+
+    monkeypatch.setattr("pypdf.PdfReader", raise_aes)
+    monkeypatch.setattr(preparation, "PdfReader", raise_aes)
+    monkeypatch.setattr(second_reading, "PdfReader", raise_aes)
+    monkeypatch.setattr(handoff, "_PAGE_TEXT", OrderedDict())
+    _mock_ocr(monkeypatch, "OCR Revenue 2025\n")
+
+    sample = b"%PDF-1.7\nfake-aes"
+    assert handoff.pdf_cover_pages(sample, limit=1) == ["Page 1 text"]
+    assert second_reading._dpis(sample) == [300, 150]
+
+    extraction = preparation.pdf_content(sample)
+    assert extraction.spans[0].text == "Page 1 text"
+    assert "OCR Revenue 2025" in extraction.spans[1].text
+    assert any("pypdfium2 encryption fallback" in note for note in extraction.limitations)
+
+    ocr_pages = preparation.ocr_pdf_pages(sample, ["Page 1 text", ""])
+    assert ocr_pages[0] == "Page 1 text"
+    assert "OCR Revenue 2025" in ocr_pages[1]
+
+    # Length mismatch between fallback sizes and input pages preserves warning-and-skip.
+    with caplog.at_level(logging.WARNING, logger=preparation.LOGGER.name):
+        assert preparation.ocr_pdf_pages(sample, [""]) == [""]
+    assert "OCR fallback skipped" in caplog.text
+
+    # Low-1: page-level DependencyError inside _pdf_pages also triggers pypdfium2 fallback.
+    class _PageAesReader:
+        is_encrypted = True
+        decrypt = staticmethod(lambda _pw: PasswordType.USER_PASSWORD)
+        are_permissions_valid = True
+        user_access_permissions = UserAccessPermissions.EXTRACT
+
+        @staticmethod
+        def _boom() -> object:
+            raise DependencyError("AES")
+
+        pages = (SimpleNamespace(get_contents=_boom),)
+
+    monkeypatch.setattr(preparation, "PdfReader", lambda *_a, **_kw: _PageAesReader())
+    assert preparation.pdf_content(sample).spans[0].text == "Page 1 text"
+
+    # M-2: unencrypted PDF with /Filter /Crypt does not fall back to pypdfium2.
+    class _UnencryptedCryptReader:
+        is_encrypted = False
+
+        @staticmethod
+        def _crypt_boom() -> object:
+            raise NotImplementedError("Unsupported filter /Crypt")
+
+        pages = (SimpleNamespace(get_contents=_crypt_boom),)
+
+    monkeypatch.setattr("pypdf.PdfReader", lambda *_a, **_kw: _UnencryptedCryptReader())
+    monkeypatch.setattr(preparation, "PdfReader", lambda *_a, **_kw: _UnencryptedCryptReader())
+    monkeypatch.setattr(handoff, "_PAGE_TEXT", OrderedDict())
+    with pytest.raises(ValueError, match=ENCRYPTED_PDF_ERROR):
+        handoff.pdf_cover_pages(sample, limit=1)
+    with pytest.raises(ValueError, match=ENCRYPTED_PDF_ERROR):
+        preparation.pdf_content(sample)
+
+    # Low-2: oversized pages raise MAX_PDF_TEXT_CHARS even before _ocr_pdf_targets / early return.
+    monkeypatch.setattr(pdf_text, "MAX_PDF_TEXT_CHARS", 5)
+    with pytest.raises(ValueError, match="extracted PDF text exceeds limit"):
+        preparation.ocr_pdf_pages(sample, ["Revenue 1234567890"])
+
+
+def test_dpi_from_size_handles_negative_zero_and_non_finite_values() -> None:
+    assert preparation._dpi_from_size(-612.0, -792.0) == 300
+    assert preparation._dpi_from_size(0.0, 0.0) == 300
+    assert preparation._dpi_from_size(float("nan"), 792.0) == 300
+    assert preparation._dpi_from_size(612.0, float("inf")) == 300
+    assert preparation._dpi_from_size(500_000.0, 500_000.0) == 1
+    assert preparation._dpi_from_size(10**400, 792) == 300
+    assert preparation._dpi_from_size(2000.0, 1000.0) < 300
