@@ -3243,8 +3243,34 @@ _INVENTORY_H3_CF = frozenset(
     {"search log", "search coverage", "source coverage and gaps", "evidence search log"}
 )
 _INVENTORY_LABELS_CF = frozenset(
-    {"supplied issuer documents", "supplied issuer documents and prior analyses"}
+    {
+        "supplied issuer documents",
+        "supplied issuer documents and prior analyses",
+        "supplied issuer reports",
+        "discovery scope",
+        "search scope",
+        "search record",
+        "scope",
+    }
 )
+_INVENTORY_H4_SEARCH_CF = frozenset(
+    {
+        "search and disconfirmation record",
+        "search record",
+        "evidence search record",
+        "search and source coverage",
+        "evidence search and scope ledger",
+        "search record and source reconciliation",
+        "evidence coverage and data gate",
+    }
+)
+_INVENTORY_H4_SOURCE_REG_CF = frozenset(
+    {
+        "t2 effective source register",
+        "t4.1 source register",
+    }
+)
+_INVENTORY_H4_CF = _INVENTORY_H4_SEARCH_CF | _INVENTORY_H4_SOURCE_REG_CF
 _INVENTORY_BASIS_RE = re.compile(r"^\s*\*{0,2}basis\s*:", re.IGNORECASE)
 _INVENTORY_FINANCIAL_RE = re.compile(
     rf"(?:{_OCR_SYM_CCY}\s*[-\u2212]?\d|\d\s*{_OCR_SYM_CCY}"
@@ -3433,21 +3459,23 @@ def _update_ocr_headings(line: str, headings: dict[int, str]) -> None:
 
 
 def _is_inventory_row(cells: Sequence[str], headings: Mapping[int, str]) -> bool:
-    h3, h4 = headings.get(3, ""), headings.get(4, "")
-    valid_heading = (h3 in _INVENTORY_H3_CF and not any(k in headings for k in (4, 5, 6))) or (
-        h3.startswith("analytical appendix")
-        and h4 == "search and disconfirmation record"
-        and not any(k in headings for k in (5, 6))
-    )
-    if headings.get(2, "") != "findings" or len(cells) < 2 or not valid_heading:
+    if headings.get(2, "") != "findings" or len(cells) < 2:
         return False
-    first = cells[0].strip()
-    is_inv = (
-        first == "S00" and "search corpus" in cells[1].strip().casefold()
-    ) or first.casefold() in _INVENTORY_LABELS_CF
-    return is_inv and not any(
-        _INVENTORY_FINANCIAL_RE.search(cell) or _INVENTORY_BASIS_RE.match(cell) for cell in cells
-    )
+    for cell in cells:
+        if _INVENTORY_FINANCIAL_RE.search(cell) or _INVENTORY_BASIS_RE.match(cell):
+            return False
+    h3, first = headings.get(3, ""), cells[0].strip()
+    first_cf = first.casefold()
+    if h3 in _INVENTORY_H3_CF and headings.keys().isdisjoint((4, 5, 6)):
+        return (first == "S00" and "search corpus" in cells[1].strip().casefold()) or (
+            first_cf in _INVENTORY_LABELS_CF
+        )
+    if h3.startswith("analytical appendix") and headings.keys().isdisjoint((5, 6)):
+        h4_norm = re.sub(r"[\s\-\u2013\u2014]+", " ", headings.get(4, "")).strip()
+        return h4_norm in _INVENTORY_H4_CF or (
+            h4_norm == "t6 evidence trace" and first_cf == "search record"
+        )
+    return False
 
 
 def _ocr_segments(lines: Sequence[str], source_names: Mapping[str, str]) -> Iterator[_OcrSegment]:
