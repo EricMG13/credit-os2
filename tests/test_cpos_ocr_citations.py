@@ -462,3 +462,52 @@ def test_ocr_diagnostics_and_whole_doc_inventory(
     bad_docs += [f"{f_h3}Key findings\n\n<!--\n{sl}-->\n\n{s00}"]
     for bad in bad_docs:
         assert len(chk(t5, bad)) == 1, bad
+
+
+def test_ocr_sweep_exemption_covers_search_scope_and_keeps_strict_bounds(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _mock_ocr(monkeypatch, "Net debt 4,003.0 2025\n")
+    fp = _text_stream(FOOTER)
+    t5 = SimpleNamespace(prior_issues=None, sources={"a.pdf": _make_pdf([fp, fp, b"", fp, fp])})
+    chk = cpos_launch._ocr_citation_issues
+    hdr, pg = "| Item | Scope | Source |\n| --- | --- | --- |\n", "a.pdf, pages 1–5"
+    row = f"| S01 | Full-document scan | {pg} |\n"
+    app = "## Findings\n\n### Analytical appendix — complete canonical registers\n\n"
+    cov_row = f"| Supplied issuer reports | Full corpus | {pg} |\n"
+    exempt_docs = [
+        f"## Findings\n\n### Source coverage and gaps\n\n{hdr}{cov_row}",
+        *(
+            f"{app}#### {h4}\n\n{hdr}{row}"
+            for h4 in (
+                "Search record",
+                "Evidence search record",
+                "Search and source coverage",
+                "Evidence search and scope ledger",
+                "Search record and source reconciliation",
+                "Evidence coverage and data gate",
+                "T2 Effective-source register",
+                "T2 — Effective source register",
+                "T4.1 — Source register",
+            )
+        ),
+        f"{app}#### T6 Evidence trace\n\n{hdr}| Search record | Full-document scan | {pg} |\n",
+    ]
+    for doc in exempt_docs:
+        assert chk(t5, doc) == (), doc
+
+    bad_docs = [
+        f"{app}#### T6 Evidence trace\n\n{hdr}| E15 | Claimed trace | {pg} |\n",
+        f"{app}#### Evidence register\n\n{hdr}{row}",
+        f"## Gaps\n\n{hdr}| Search record | Missing item | {pg} |\n",
+        f"## Sources\n\n{hdr}| Search record | Source item | {pg} |\n",
+        f"{app}#### Search log\n\n{hdr}{row}",
+        f"{app}#### Search record\n\n{hdr}| S01 | Partial scan | a.pdf, pages 1–3 |\n",
+        f"{app}#### Search record\n\n{hdr}| S01 | Basis: direct scan | {pg} |\n",
+        f"{app}#### Search record\n\n{hdr}| S01 | Debt $4m | {pg} |\n",
+        f"{app}#### Search record\n\n{hdr}| S01 | Leverage 4.2 | {pg} |\n",
+        f"{app}#### T2 Effective source register\n\n{hdr}| S01 | Debt $4m | {pg} |\n",
+        f"{app}#### T2 Effective source register\n\n{hdr}| S01 | Leverage 4.2 | {pg} |\n",
+    ]
+    for bad in bad_docs:
+        assert len(chk(t5, bad)) == 1, bad

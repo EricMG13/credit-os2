@@ -1305,3 +1305,69 @@ def test_s6_fails_closed_on_corrupt_or_empty_manifest(run_copy: Path) -> None:
     assert "CP-2G" in empty_report
     assert empty_report["CP-2G"]["S6_complete"] is False
     assert not empty_report.get("read_errors")
+
+
+def test_s6_classifies_post_interest_fcf_and_rejects_unlevered_or_non_interest_labels(
+    run_copy: Path,
+) -> None:
+    cases = [
+        ("Post-interest FCF (USD m)", "fcf"),
+        ("FCF after interest", "fcf"),
+        ("Free cash flow after interest", "fcf"),
+        ("FCF (USD m)", "fcf"),
+        ("Pre-interest FCF", None),
+        ("FCF before interest", None),
+        ("Ex-interest FCF", None),
+        ("Unlevered FCF", None),
+        ("Cash flow after interest", None),
+        ("Non-interest expense", None),
+        ("EBITDA before interest", "ebitda"),
+        ("Interest (USD m)", "interest"),
+        ("Cash interest", "interest"),
+        ("Interest paid", "interest"),
+        ("Interest expense", "interest"),
+        ("Net interest", "interest"),
+        ("EBITDA / Cash Interest", "coverage"),
+    ]
+    for label, expected in cases:
+        assert SCAN._forecast_kind(label) == expected, label
+
+    delivery = run_copy / "deliveries/d1"
+    outputs = {
+        "REFERENCE": {
+            "years": [{"year": 2025, "interest": {"amount": 38.0}, "fcf": {"amount": 14.5}}]
+        }
+    }
+    (delivery / "forecast_exact.json").write_text(
+        json.dumps({"outputs": outputs}), encoding="utf-8"
+    )
+    (delivery / "CP-2G.md").write_text(
+        "### Forward credit path\n"
+        "| Case | Year | Post-interest FCF (USD m) |\n"
+        "| --- | --- | ---: |\n"
+        "| Base | FY2025E | 14.5 |\n\n"
+        "#### T2H.5 Debt and interest\n"
+        "| Case | Year | Interest (USD m) |\n"
+        "| --- | --- | ---: |\n"
+        "| Base | FY2025E | 38.0 |\n",
+        encoding="utf-8",
+    )
+    clean_report = SCAN.scan_run(run_copy)["CP-2G"]
+    assert clean_report["S6_rows_compared"] == 2
+    assert clean_report["S6_forecast_mismatches"] == {}
+
+    (delivery / "CP-2G.md").write_text(
+        "### Forward credit path\n"
+        "| Case | Year | Post-interest FCF (USD m) |\n"
+        "| --- | --- | ---: |\n"
+        "| Base | FY2025E | 14.5 |\n\n"
+        "#### T2H.5 Debt and interest\n"
+        "| Case | Year | Interest (USD m) |\n"
+        "| --- | --- | ---: |\n"
+        "| Base | FY2025E | 99.0 |\n",
+        encoding="utf-8",
+    )
+    mismatch_report = SCAN.scan_run(run_copy)["CP-2G"]
+    assert mismatch_report["S6_forecast_mismatches"] == {
+        "REFERENCE interest FY2025": {"handoff": 99.0, "python": 38.0}
+    }

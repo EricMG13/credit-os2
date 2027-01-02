@@ -278,6 +278,18 @@ def _markdown_tables(markdown: str) -> list[tuple[str, list[str], list[list[str]
     return tables
 
 
+def _amount_kind(label: str) -> str | None:
+    for kind, pattern in _AMOUNT_LABELS.items():
+        if not pattern.search(label):
+            continue
+        if kind == "fcf" and _NON_LEVERED_FCF.search(label):
+            continue
+        if kind == "interest" and _NON_INTEREST_AMOUNT.search(label):
+            continue
+        return kind
+    return None
+
+
 def _forecast_kind(label: str) -> str | None:
     label = _clean(label)
     if "+" in label or _METRIC_EXCLUSIONS.search(label):
@@ -290,12 +302,18 @@ def _forecast_kind(label: str) -> str | None:
         return "coverage"
     if _AMOUNT_EXCLUSIONS.search(label):
         return None
-    return next((kind for kind, pattern in _AMOUNT_LABELS.items() if pattern.search(label)), None)
+    return _amount_kind(label)
 
 
+_NON_LEVERED_FCF = re.compile(
+    r"\b(?:pre[-\s]+interest|before\s+interest|ex[-\s]+interest|unlevered)\b"
+)
+_NON_INTEREST_AMOUNT = re.compile(
+    r"\b(?:post|pre|ex|non)[-\s]+interest\b|\b(?:after|before)\s+interest\b"
+)
 _AMOUNT_LABELS = {
-    "interest": re.compile("interest"),
     "fcf": re.compile(r"\b(?:free\s+cash\s+flow|fcf)\b"),
+    "interest": re.compile("interest"),
     "closing_debt": re.compile(r"\b(?:closing|ending|total|gross)\s+debt\b|^debt(?:\s*\(.*\))?$"),
     "closing_cash": re.compile(
         r"\b(?:closing|ending|total)\s+cash(?!\s+flows?\b)\b|^cash(?:\s*&\s*equivalents)?(?:\s*\(.*\))?$"
